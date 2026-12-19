@@ -1,0 +1,113 @@
+{
+    "df": {
+        "training_method": "FlowMatching",
+        "time_scheduler_type": "power_law",
+        "time_scheduler_param": 1.78,
+        "seed": 42,
+        "validation_frac": 0.25,
+        "train_fourier_freqs": false,
+        "checkpoint_frequency_epochs": 10000,
+        "benchmarking_r0": 0.0,
+        "spatial_flow_opts": {
+            "loss_opts": {
+                "kinetic_reg": 0.0,
+                "jacobian_reg": 0.0,
+                "sb_constant": 0.0
+            },
+            "lr_opts": {
+                "type": "CosineAnnealing",
+                "init": 0.001,
+                "lr_factor": 1e-05,
+                "num_cycles": 1,
+                "decay_factor": 0.5,
+                "warmup_epochs": 2
+            },
+            "n_epochs": 600,
+            "batch_size": 4096,
+            "vector_field_opts": {
+                "base_dist_dim": 3,
+                "type": "FourierTimeResMLP",
+                "width": 128,
+                "depth": 6,
+                "time_embedding_dim": 16
+            }
+        },
+        "conditional_velocity_flow_opts": {
+            "loss_opts": {
+                "kinetic_reg": 0.0,
+                "jacobian_reg": 0.0,
+                "sb_constant": 0.0
+            },
+            "lr_opts": {
+                "type": "CosineAnnealing",
+                "init": 0.001,
+                "lr_factor": 1e-05,
+                "num_cycles": 1,
+                "decay_factor": 0.5,
+                "warmup_epochs": 2
+            },
+            "n_epochs": 600,
+            "batch_size": 4096,
+            "vector_field_opts": {
+                "base_dist_dim": 6,
+                "type": "FourierTimeResMLP",
+                "width": 128,
+                "depth": 6,
+                "time_embedding_dim": 16
+            }
+        }
+    },
+    "flow_sampling": {
+        "seed": 0,
+        "n_samples": 131072,
+        "sample_batch_size": 8192,
+        "grad_batch_size": 2048
+    },
+    "Phi": {
+        "seed": 0,
+        "loss_opts": {
+            "alpha": 1.0,
+            "lambda_": 1.0,
+            "lambda_selection_function": 0.0,
+            "beta": 1.0,
+            "l2_potential": 0.01,
+            "l2_selection_function": 0.1,
+            "gamma": 0.0
+        },
+        "potential_nn_opts": {
+            "type": "ResNet",
+            "width": 64,
+            "depth": 4
+        },
+        "selection_function_opts": {
+            "type": "ResNet",
+            "width": 64,
+            "depth": 4
+        },
+        "lr_opts": {
+            "type": "CosineAnnealing",
+            "init": 0.003,
+            "lr_factor": 1e-05,
+            "num_cycles": 1,
+            "decay_factor": 0.5,
+            "warmup_epochs": 2
+        },
+        "n_epochs_selfn": 200,
+        "n_epochs_noselfn": 0,
+        "batch_size": 8192,
+        "validation_frac": 0.25,
+        "checkpoint_frequency_epochs": 1000,
+        "frameshift_opts": {
+            "omega": 0,
+            "omega_trainable": false,
+            "r0": 0,
+            "r0_trainable": false,
+            "v0_x": 0,
+            "v0_x_trainable": false,
+            "v0_y": 0,
+            "v0_y_trainable": false,
+            "v0_z": 0,
+            "v0_z_trainable": false
+        }
+    }
+}
