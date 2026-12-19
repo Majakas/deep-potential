@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Drive the deep-potential workflow from a run directory.
+#
+#   cd runs/<name>
+#   dpot-run                    # default target (all_bestfit), profile local
+#   dpot-run all                # a specific target
+#   dpot-run -n all             # dry run: show the DAG without running it
+#   dpot-run --profile node all
+#
+# Profile selection, in order of precedence:
+#   1. --profile <name>
+#   2. $DPOT_CLUSTER
+#   3. local
+# Every other argument goes to snakemake.
+
+set -euo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROFILE_DIR="$REPO/workflow/profiles"
+SNAKEFILE="$REPO/workflow/Snakefile"
+
+profile="${DPOT_CLUSTER:-local}"
+args=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --profile) profile="$2"; shift 2 ;;
+        --profile=*) profile="${1#*=}"; shift ;;
+        --list-profiles)
+            echo "Available profiles:"
+            for d in "$PROFILE_DIR"/*/; do [[ -f "$d/config.yaml" ]] && echo "  $(basename "$d")"; done
+            exit 0 ;;
+        *) args+=("$1"); shift ;;
+    esac
+done
+
+if [[ ! -f "$PROFILE_DIR/$profile/config.yaml" ]]; then
+    echo "error: no profile '$profile' (looked in $PROFILE_DIR/$profile/config.yaml)" >&2
+    echo "       available: $(cd "$PROFILE_DIR" && echo */ | tr -d '/')" >&2
+    exit 1
+fi
+
+# A run directory must carry its own config; without one, snakemake would fail deep
+# inside parsing with a confusing message.
+if [[ ! -f config.yaml ]]; then
+    echo "error: no config.yaml in $(pwd)" >&2
+    echo "       dpot-run must be invoked from a run directory (runs/<name>/)." >&2
+    exit 1
+fi
+
+# Default target: the main fit, not everything. `all` additionally trains the full
+# error budget, which is many times the cost.
+if [[ ${#args[@]} -eq 0 ]]; then
+    args=("all_bestfit")
+fi
+
+echo "run:     $(pwd)"
+echo "profile: $profile ($(hostname))"
+echo "target:  ${args[*]}"
+echo
+
+exec snakemake \
+    --snakefile "$SNAKEFILE" \
+    --workflow-profile "$PROFILE_DIR/$profile" \
+    "${args[@]}"

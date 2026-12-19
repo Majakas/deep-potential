@@ -1,0 +1,26 @@
+# Local execution: one machine, one GPU, no scheduler.
+#
+#   cd runs/<name>
+#   snakemake --workflow-profile ../../workflow/profiles/local all_bestfit
+#
+# Use this for development: small datasets, smoke runs, and dry-running a DAG before
+# submitting it to a cluster.
+
+config:
+  - cluster=local
+
+# One job at a time: there is a single GPU and JAX preallocates ~75% of it.
+jobs: 1
+
+# Keep going after a failure so one bad ensemble member does not stop the rest.
+keep-going: True
+printshellcmds: True
+rerun-incomplete: True
+
+default-resources:
+  mem_mb: 60000
+  runtime: "1439m"
+
+set-resources:
+  combine_gradients:
+    runtime: "20m"

@@ -1,0 +1,24 @@
+# A node with several GPUs and no scheduler: Snakemake runs the rules on the machine it runs on,
+# one rule per GPU. From the run directory, in tmux or screen (the rules are children of
+# Snakemake and die with it):
+#
+#   ../../bin/dpot-run --profile node -n all_bestfit                           # dry run
+#   ../../bin/dpot-run --profile node all_bestfit 2>&1 | tee logs/snakemake.log
+#   DPOT_GPUS="0 1 2 3" ../../bin/dpot-run --profile node --cores 4 all_bestfit   # four of the GPUs
+#
+# max-threads 1 makes every rule one slot, so --cores is the number of rules at once: keep it
+# equal to the number of GPUs in DPOT_GPUS (cores 8 below assumes an 8-GPU node). env.sh pins
+# each rule to a free one. A CPU rule (combine_gradients) holds a GPU for its few minutes.
+
+config:
+  - cluster=node
+
+cores: 8
+max-threads: 1
+keep-going: True
+printshellcmds: True
+rerun-incomplete: True
+
+default-resources:
+  mem_mb: 64000
+  runtime: "1439m"

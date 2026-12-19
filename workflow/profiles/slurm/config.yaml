@@ -1,0 +1,48 @@
+# A SLURM cluster: one job per rule. A template, not a working profile: copy this directory to
+# profiles/<your cluster>/, set `cluster=<your cluster>` below, and replace every value marked
+# CHANGE. Your copy is yours to keep out of version control (see ../README.md).
+#
+#   cd runs/<name>
+#   ../../bin/dpot-run --profile <your cluster> -n all_bestfit     # check the translation first
+#   ../../bin/dpot-run --profile <your cluster> all_bestfit
+
+config:
+  - cluster=slurm
+
+executor: slurm
+jobs: 20
+
+keep-going: True
+rerun-incomplete: True
+
+# Almost every rule wants a GPU, so the default grants one and set-resources takes it away from
+# the exceptions. Clusters differ in how a GPU is asked for. Use the form yours accepts and
+# delete the other: some take the generic `gpus`, others reject it and want a constraint with a
+# gres. GPU flags go in these resources, never in slurm_extra: the SLURM plugin refuses them
+# there, and the refusal does not reach the log.
+default-resources:
+  slurm_partition: "gpu"          # CHANGE
+  gres: "gpu:1"                   # CHANGE, e.g. "gpu:a100:1"
+  constraint: ""                  # CHANGE if the cluster selects GPU nodes by constraint
+  mem_mb: 125000                  # CHANGE: the largest stage holds the training sample in memory
+  runtime: "1439m"                # with a unit: a bare number here is read as seconds
+  cpus_per_task: 16               # CHANGE
+
+set-resources:
+  # CPU only: it must not ask for a GPU, or it queues behind the training jobs.
+  combine_gradients:
+    slurm_partition: "general"    # CHANGE: a CPU partition
+    constraint: ""
+    gres: ""
+    mem_mb: 8000
+    runtime: "20m"
+    cpus_per_task: 1
+
+  # The DF figure suites read saved arrays only; they never evaluate a flow.
+  plot_df_suites:
+    slurm_partition: "general"    # CHANGE: a CPU partition
+    constraint: ""
+    gres: ""
+    mem_mb: 16000
+    runtime: "120m"
+    cpus_per_task: 8

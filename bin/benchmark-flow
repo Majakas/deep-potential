@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Benchmark one GPU with a fixed synthetic conditional Deep Potential workload."""
+
+import json
+import os
+from importlib.metadata import version
+from pathlib import Path
+from statistics import median
+from tempfile import TemporaryDirectory
+from time import perf_counter
+
+import jax
+import numpy as np
+
+from deeppot import fit_all, flow_sampling
+from deeppot.flow_vector_fields import with_solver_limits
+
+
+TRAIN_BATCH_SIZE = 16_384
+SAMPLE_BATCH_SIZE = 8_192
+GRAD_BATCH_SIZE = 2_048
+WARM_BATCHES = 8
+EPOCHS = 6
+
+
+def synthetic_catalogue(rng, size):
+    """Give the velocity distribution position-dependent means and dispersions."""
+    x = rng.standard_normal((size, 3), dtype=np.float32)
+    x[:, 2] *= 0.35
+    v = rng.standard_normal((size, 3), dtype=np.float32)
+    v[:, 0] += 0.5 * x[:, 1]
+    v[:, 1] += 0.7 * np.tanh(x[:, 0])
+    v[:, 2] *= 0.6 + np.abs(x[:, 2])
+    return np.concatenate((x, v), axis=1)
+
+
+def training_options(vf_type, width, depth, **vf_options):
+    return {
+        "batch_size": TRAIN_BATCH_SIZE,
+        "n_epochs": EPOCHS,
+        "vector_field_opts": dict(
+            type=vf_type, width=width, depth=depth, time_embedding_dim=32, **vf_options
+        ),
+        "lr_opts": dict(
+            type="CosineAnnealing", init=5e-4, lr_factor=1e-5,
+            num_cycles=1, decay_factor=0.5, warmup_epochs=1
+        ),
+        "loss_opts": dict(kinetic_reg=0.0, jacobian_reg=0.0, sb_constant=0.0),
+    }
+
+
+def throughput(name, first_seconds, warm_seconds, rows):
+    rate = rows / warm_seconds
+    print(f"{name}: first {first_seconds:.3f} s, warm {warm_seconds:.3f} s, {rate:,.0f} rows/s")
+    return dict(first_seconds=first_seconds, warm_seconds=warm_seconds, warm_rows=rows, rows_per_second=rate)
+
+
+def benchmark_sampling(flow):
+    flow = with_solver_limits(flow, flow_sampling.SAMPLE_MAX_STEPS)
+    key = jax.random.key(1)
+
+    def sample_batch():
+        nonlocal key
+        key, batch_key = jax.random.split(key)
+        eta = np.asarray(flow.sample(batch_key, SAMPLE_BATCH_SIZE))
+        if not np.isfinite(eta).all():
+            raise RuntimeError("The sampling ODE produced non-finite rows.")
+
+    start = perf_counter()
+    sample_batch()
+    cold = perf_counter() - start
+    start = perf_counter()
+    for _ in range(WARM_BATCHES):
+        sample_batch()
+    return throughput("Joint sampling", cold, perf_counter() - start, WARM_BATCHES * SAMPLE_BATCH_SIZE)
+
+
+def benchmark_gradients(flow, eta):
+    attrs = [{"has_spatial_cut": False}]
+
+    def evaluate(rows):
+        _, _, logp, gradients = flow_sampling.calculate_log_prob_and_derivatives(
+            rows, [flow], attrs, ignore_nobs=True, grad_batch_size=GRAD_BATCH_SIZE
+        )
+        if not (np.isfinite(logp).all() and np.isfinite(gradients).all()):
+            raise RuntimeError("The conditional log probability or its gradient produced non-finite rows.")
+
+    start = perf_counter()
+    evaluate(eta[:GRAD_BATCH_SIZE])
+    cold = perf_counter() - start
+    start = perf_counter()
+    evaluate(eta[GRAD_BATCH_SIZE:])
+    return throughput("Conditional DF gradients", cold, perf_counter() - start, len(eta) - GRAD_BATCH_SIZE)
+
+
+def main():
+    start = perf_counter()
+    jax.config.update("jax_enable_compilation_cache", False)
+    devices = jax.devices()
+    if len(devices) != 1 or devices[0].platform != "gpu":
+        raise SystemExit(f"Select one GPU with CUDA_VISIBLE_DEVICES. JAX found {devices}.")
+    result = {
+        "gpu": devices[0].device_kind,
+        "platform": devices[0].client.platform_version,
+        "packages": {
+            name: version(name) for name in ("jax", "jaxlib", "equinox", "diffrax", "optax", "numpy")
+        },
+        "matmul_precision": jax.config.jax_default_matmul_precision,
+        "xla_flags": os.environ.get("XLA_FLAGS", ""),
+        "batch_sizes": dict(training=TRAIN_BATCH_SIZE, sampling=SAMPLE_BATCH_SIZE, gradients=GRAD_BATCH_SIZE),
+    }
+    print(json.dumps(result, sort_keys=True))
+
+    rng = np.random.default_rng(42)
+    n_rows = 5 * TRAIN_BATCH_SIZE
+    data = dict(eta=synthetic_catalogue(rng, n_rows), weights=np.ones(n_rows, dtype=np.float32))
+    run_info = {}
+    with TemporaryDirectory(prefix="dpot-flow-benchmark-") as scratch:
+        flow, history = fit_all.train_flow_conditional(
+            data, Path(scratch), training_method="FlowMatching", validation_frac=0.2,
+            seed=42, time_scheduler_type="power_law", flow_arch_version=2,
+            spatial_flow_opts=training_options(
+                "SHPosTimeResMLP", width=192, depth=12, sh_max_l=4, normalize_SH=True
+            ),
+            conditional_velocity_flow_opts=training_options("FourierTimeResMLP", width=128, depth=16),
+            run_info=run_info, train_fourier_freqs=False,
+        )
+        for component, suffix in (("spatial", "pos"), ("conditional_velocity", "vel")):
+            info = run_info[component]
+            if info["epochs_done"] != EPOCHS or not np.isfinite(
+                [history[f"train_{suffix}"], history[f"val_{suffix}"]]
+            ).all():
+                raise RuntimeError(f"Invalid training losses for {component}.")
+            times = info["epoch_seconds"]
+            rows = info["steps_per_epoch"] * info["batch_size"]
+            result[component] = throughput(f"Training {component} (per epoch, including validation)",
+                                           times[0], median(times[1:]), rows)
+            result[component]["epoch_seconds"] = times
+        result["sampling"] = benchmark_sampling(flow)
+        jax.clear_caches()
+        eta = synthetic_catalogue(rng, (WARM_BATCHES + 1) * GRAD_BATCH_SIZE)
+        result["gradients"] = benchmark_gradients(flow, eta)
+
+    result["total_seconds"] = perf_counter() - start
+    print("RESULT", json.dumps(result, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

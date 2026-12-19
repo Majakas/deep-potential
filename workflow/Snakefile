@@ -1,0 +1,220 @@
+"""Deep Potential: ensemble training with a full error budget.
+
+Run from a run directory (``runs/<name>/``), which supplies ``config.yaml`` and
+``options.json``::
+
+    cd runs/<name>
+    ../../bin/dpot-run --profile local all_bestfit
+    ../../bin/dpot-run --profile node  all
+
+The profile is the ONLY place differences between machines live -- partitions, GPU flags
+and the shell preamble. This file contains no scheduler dialect, which is what lets one
+workflow serve a workstation, a multi-GPU node and a SLURM cluster, on NVIDIA or AMD GPUs.
+See ``workflow/profiles/README.md``.
+
+Error budget, expressed as the ``{source}`` wildcard:
+
+    bestfit/       main fit on the original data
+    bootstrap_{i}/ shot noise, via bootstrap resampling
+    resample_{i}/  observational error, via 6D kinematic resampling
+    realization_{i}/ independent training sets of the same population (a mock's)
+    x0v0_{i}/      Galactic-centre position/velocity error
+                   (reuses the bestfit gradients -- no flow retraining)
+
+Within each source, ``{seed}`` indexes the flow ensemble and ``{pot_seed}`` the
+potential ensemble, which together capture NN training variation.
+
+Everything is written under ``outputs/`` so the run directory keeps only its inputs
+(``config.yaml``, ``options.json``, ``NOTES.md``) at the top level.
+"""
+
+import json
+from pathlib import Path
+
+import numpy as np
+
+
+configfile: "config.yaml"
+
+
+# =============================================================================
+# CLUSTER PREAMBLE
+# =============================================================================
+# The profile sets `cluster=<name>` via its `config:` entry; we resolve the matching
+# env.sh relative to this Snakefile rather than to the run directory, so the run
+# never has to know how deep it sits.
+
+CLUSTER = config.get("cluster", "local")
+ENV_SETUP = Path(workflow.basedir) / "profiles" / CLUSTER / "env.sh"
+
+if not ENV_SETUP.exists():
+    raise WorkflowError(
+        f"No environment setup for cluster '{CLUSTER}': {ENV_SETUP} does not exist.\n"
+        f"Available: {sorted(p.name for p in (Path(workflow.basedir) / 'profiles').iterdir() if p.is_dir())}"
+    )
+
+shell.prefix(f"set -euo pipefail; source {ENV_SETUP}; ")
+
+
+include: "rules/common.smk"
+include: "rules/params.smk"
+include: "rules/flows.smk"
+include: "rules/sampling.smk"
+include: "rules/potential.smk"
+include: "rules/plots.smk"
+include: "rules/denoising.smk"
+
+
+# =============================================================================
+# GLOBAL WILDCARD CONSTRAINTS
+# =============================================================================
+
+wildcard_constraints:
+    source=SOURCE_PATTERN,
+    suffix="(_[a-zA-Z][a-zA-Z0-9_]*)?",
+    n_flows="[0-9]+",
+    seed="[0-9]+",
+    pot_seed="[0-9]+",
+
+
+# Analytic potentials share an output pattern with the free-form ones; this breaks the ambiguity.
+ruleorder: train_analytic_potential > train_potential
+
+
+localrules:
+    all,
+    all_flows,
+    all_df_diagnostics,
+    all_diagnostics,
+    all_bestfit,
+    all_potential,
+    all_bootstrap,
+    all_resample,
+    all_x0v0,
+    all_realization,
+    all_n_only,
+    all_errors,
+    split_params,
+    split_params_analytic,
+    generate_x0v0_params,
+    generate_x0v0_params_analytic,
+    snapshot_provenance,
+    em_chain_config,
+    em_export,
+    all_em,
+
+
+# =============================================================================
+# TARGET RULES
+# =============================================================================
+
+rule all:
+    """Everything: best-fit ensemble plus every enabled error estimate."""
+    input:
+        PROVENANCE,
+        get_all_targets(),
+
+
+rule all_flows:
+    """Flows only -- no sampling, gradients or potentials."""
+    input:
+        PROVENANCE,
+        get_all_flow_targets(),
+
+
+rule all_df_diagnostics:
+    """Sampling, gradients and enabled DF suites, without potential training."""
+    input:
+        get_plot_suite_targets(stages=("df",)),
+
+
+rule all_diagnostics:
+    """All enabled suites on the configured sources/ensembles."""
+    input:
+        get_plot_suite_targets(),
+
+
+rule all_bestfit:
+    """The main fit: flow ensemble, combined gradients, potential ensemble."""
+    input:
+        PROVENANCE,
+        f"outputs/bestfit/data/df_gradients{SUFFIX}_n{N_FLOWS}.h5",
+        expand(
+            "outputs/bestfit/models/Phi{suffix}_n{n_flows}/Phi_{seed}",
+            suffix=SUFFIX, n_flows=N_FLOWS, seed=POTENTIAL_SEEDS,
+        ),
+        get_plot_suite_targets(["bestfit"]),
+
+
+rule all_potential:
+    """The potential ensemble and its figures alone, on gradients that exist: a run with `gradients_file`."""
+    input:
+        PROVENANCE,
+        expand(
+            "outputs/bestfit/models/Phi{suffix}_n{n_flows}/Phi_{seed}",
+            suffix=SUFFIX, n_flows=N_FLOWS, seed=POTENTIAL_SEEDS,
+        ),
+        get_plot_suite_targets(["bestfit"], stages=("potential",)),
+
+
+rule all_bootstrap:
+    """Shot-noise error estimate."""
+    input:
+        PROVENANCE,
+        expand(
+            "outputs/bootstrap_{bi}/models/Phi{suffix}_n{n_flows}/Phi_{seed}",
+            bi=BOOTSTRAP_INDICES, suffix=SUFFIX,
+            n_flows=N_FLOWS_BOOTSTRAP, seed=POTENTIAL_SEEDS_BOOTSTRAP,
+        ),
+
+        get_plot_suite_targets([f"bootstrap_{i}" for i in BOOTSTRAP_INDICES]),
+
+rule all_resample:
+    """Observational-error estimate."""
+    input:
+        PROVENANCE,
+        expand(
+            "outputs/resample_{ri}/models/Phi{suffix}_n{n_flows}/Phi_{seed}",
+            ri=RESAMPLE_INDICES, suffix=SUFFIX,
+            n_flows=N_FLOWS_RESAMPLE, seed=POTENTIAL_SEEDS_RESAMPLE,
+        ),
+
+        get_plot_suite_targets([f"resample_{i}" for i in RESAMPLE_INDICES]),
+
+rule all_x0v0:
+    """Galactic-centre position/velocity error estimate."""
+    input:
+        PROVENANCE,
+        expand(
+            "outputs/x0v0_{xi}/models/Phi{suffix}_n{n_flows}/Phi_0",
+            xi=X0V0_INDICES, suffix=SUFFIX, n_flows=N_FLOWS,
+        ),
+
+        get_plot_suite_targets([f"x0v0_{i}" for i in X0V0_INDICES]),
+
+rule all_realization:
+    """Independent training sets: flows, gradients, potentials and (with a force file) n-only fits."""
+    input:
+        PROVENANCE,
+        expand(
+            "outputs/realization_{ri}/models/Phi{suffix}_n{n_flows}/Phi_{seed}",
+            ri=REALIZATION_INDICES, suffix=SUFFIX,
+            n_flows=N_FLOWS_REALIZATION, seed=POTENTIAL_SEEDS_REALIZATION,
+        ),
+        get_n_only_targets([f"realization_{i}" for i in REALIZATION_INDICES]),
+
+        get_plot_suite_targets([f"realization_{i}" for i in REALIZATION_INDICES]),
+
+rule all_n_only:
+    """The n-only fits (force given) of bestfit and of every realization."""
+    input:
+        PROVENANCE,
+        get_n_only_targets(),
+
+
+rule all_errors:
+    """Every error estimate, without the best-fit ensemble."""
+    input:
+        rules.all_bootstrap.input,
+        rules.all_resample.input,
+        rules.all_x0v0.input,
