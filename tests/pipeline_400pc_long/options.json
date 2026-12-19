@@ -1,0 +1,125 @@
+{
+    "_comment": [
+        "Deliberately tiny hyperparameters for tests/pipeline_400pc/run.sh.",
+        "Same schema as a real run (df.spatial_flow_opts / df.conditional_velocity_flow_opts /",
+        "flow_sampling / Phi), so a schema change breaks this test -- which is the point.",
+        "The numbers are chosen for speed, NOT for a good fit. Nothing here should be",
+        "copied into a science run.",
+        "training_method is FlowMatching rather than OTFlowMatching because OT needs a",
+        "precomputed pairing cache, which would dominate the runtime of a smoke test."
+    ],
+    "df": {
+        "training_method": "FlowMatching",
+        "time_scheduler_type": "power_law",
+        "time_scheduler_param": 1.78,
+        "seed": 42,
+        "validation_frac": 0.25,
+        "checkpoint_frequency_epochs": 10000,
+        "benchmarking_r0": 0.0,
+        "spatial_flow_opts": {
+            "loss_opts": {
+                "kinetic_reg": 0.0,
+                "jacobian_reg": 0.0,
+                "sb_constant": 0.0
+            },
+            "lr_opts": {
+                "type": "CosineAnnealing",
+                "init": 0.0015,
+                "lr_factor": 1e-05,
+                "num_cycles": 1,
+                "decay_factor": 0.5,
+                "warmup_epochs": 1
+            },
+            "n_epochs": 700,
+            "batch_size": 8192,
+            "vector_field_opts": {
+                "base_dist_dim": 3,
+                "type": "FourierTimeResMLP",
+                "width": 64,
+                "depth": 4,
+                "time_embedding_dim": 16
+            }
+        },
+        "conditional_velocity_flow_opts": {
+            "loss_opts": {
+                "kinetic_reg": 0.0,
+                "jacobian_reg": 0.0,
+                "sb_constant": 0.0
+            },
+            "lr_opts": {
+                "type": "CosineAnnealing",
+                "init": 0.001,
+                "lr_factor": 0.0001,
+                "num_cycles": 1,
+                "decay_factor": 0.5,
+                "warmup_epochs": 1
+            },
+            "n_epochs": 700,
+            "batch_size": 8192,
+            "vector_field_opts": {
+                "base_dist_dim": 6,
+                "type": "FilmFourierResMLP",
+                "width": 64,
+                "depth": 4,
+                "time_embedding_dim": 16,
+                "pos_embedding_dim": 16,
+                "pos_max_freq": 8,
+                "film_width": 32,
+                "film_depth": 2
+            }
+        }
+    },
+    "flow_sampling": {
+        "seed": 42,
+        "n_samples": 16384,
+        "sample_batch_size": 4096,
+        "grad_batch_size": 2048
+    },
+    "Phi": {
+        "seed": 42,
+        "loss_opts": {
+            "alpha": 1.0,
+            "lambda_": 1.0,
+            "lambda_selection_function": 0.0,
+            "beta": 1.0,
+            "l2_potential": 0.01,
+            "l2_selection_function": 0.1,
+            "gamma": 0.0
+        },
+        "potential_nn_opts": {
+            "type": "ResNet",
+            "width": 64,
+            "depth": 4
+        },
+        "selection_function_opts": {
+            "type": "ResNet",
+            "width": 64,
+            "depth": 4
+        },
+        "lr_opts": {
+            "type": "CosineAnnealing",
+            "init": 0.004,
+            "lr_factor": 1e-05,
+            "num_cycles": 1,
+            "decay_factor": 0.5,
+            "warmup_epochs": 1
+        },
+        "n_epochs_selfn": 140,
+        "n_epochs_noselfn": 0,
+        "batch_size": 8192,
+        "validation_frac": 0.25,
+        "checkpoint_frequency_epochs": 1000,
+        "frameshift_opts": {
+            "omega": -0.25,
+            "omega_trainable": true,
+            "r0": 8.277,
+            "r0_trainable": false,
+            "v0_x": -0.093,
+            "v0_x_trainable": false,
+            "v0_y": -2.515,
+            "v0_y_trainable": false,
+            "v0_z": -0.0859,
+            "v0_z_trainable": false
+        }
+    }
+}

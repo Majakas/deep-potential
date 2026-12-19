@@ -1,0 +1,39 @@
+{
+  "history": {
+    "L_k": [
+      -11.55488920211792,
+      -11.518329620361328,
+      -11.518904685974121
+    ],
+    "test_ll": [
+      -12.82273530960083,
+      -12.82440185546875,
+      -12.822492122650146
+    ],
+    "val_loss": [
+      3.9075351334891906,
+      3.8257738248409425,
+      3.820432035110012
+    ],
+    "ess_median": [
+      15.690834045410156,
+      15.6947922706604,
+      15.69384241104126
+    ]
+  },
+  "noisy_test_ll": -12.830770492553711,
+  "truth_test_ll": -12.631035804748535,
+  "clean_test_ll": -12.834627151489258,
+  "final_test_ll": -12.822492122650146,
+  "_note": "Mean of two identical runs on Shared-GPU-02-A100 (NVIDIA A100, jax 0.10.0). The pipeline is not bit-reproducible run-to-run; observed spread recorded below. Regenerate with: python run_experiment.py --smoke",
+  "_observed_run_to_run_spread": {
+    "L_k": 4.00543212890625e-05,
+    "test_ll": 0.0010242462158203125,
+    "val_loss": 0.0005630221166592619,
+    "ess_median": 0.0013227462768554688,
+    "noisy_test_ll": 0.0,
+    "truth_test_ll": 0.0,
+    "clean_test_ll": 0.0,
+    "final_test_ll": 0.00023365020751953125
+  }
+}

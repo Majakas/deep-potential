@@ -1,0 +1,76 @@
+{
+  "data": {
+    "N": 50000,
+    "train_frac": 0.8,
+    "seed_train": 42,
+    "seed_test": 43,
+    "val_frac": 0.2
+  },
+  "em": {
+    "M_0": 16,
+    "ess_min": 10,
+    "M_extra": 16,
+    "max_top_up_rounds": 2,
+    "max_em_iterations": 15,
+    "convergence_epsilon": 0.0001,
+    "convergence_patience": 6,
+    "lr_decay_per_iteration": 0.8,
+    "steps_first_iteration_multiplier": 2,
+    "sub_batch": 8192
+  },
+  "warmup_n_epochs": 50,
+  "clean_n_epochs": 2500,
+  "noisy_n_epochs": 2500,
+  "df": {
+    "spatial_flow_opts": {
+      "loss_opts": {"kinetic_reg": 0.0, "jacobian_reg": 0.0, "sb_constant": 0.0},
+      "lr_opts": {
+        "type": "CosineAnnealing",
+        "init": 0.001,
+        "lr_factor": 0.01,
+        "num_cycles": 1,
+        "decay_factor": 0.8,
+        "warmup_epochs": 2,
+        "global_norm_clip": 1.0
+      },
+      "n_epochs": 60,
+      "batch_size": 4096,
+      "vector_field_opts": {
+        "type": "FourierTimeResMLP",
+        "width": 128,
+        "depth": 3,
+        "time_embedding_dim": 32
+      }
+    },
+    "conditional_velocity_flow_opts": {
+      "loss_opts": {"kinetic_reg": 0.0, "jacobian_reg": 0.0, "sb_constant": 0.0},
+      "lr_opts": {
+        "type": "CosineAnnealing",
+        "init": 0.001,
+        "lr_factor": 0.01,
+        "num_cycles": 1,
+        "decay_factor": 0.8,
+        "warmup_epochs": 2,
+        "global_norm_clip": 1.0
+      },
+      "n_epochs": 40,
+      "batch_size": 4096,
+      "vector_field_opts": {
+        "type": "FourierTimeResMLP",
+        "width": 64,
+        "depth": 2,
+        "time_embedding_dim": 32
+      }
+    }
+  },
+  "smoke": {
+    "data": {"N": 5000, "train_frac": 0.8, "seed_train": 42, "seed_test": 43, "val_frac": 0.2},
+    "em": {
+      "M_0": 16, "ess_min": 10, "M_extra": 16, "max_top_up_rounds": 1,
+      "max_em_iterations": 3, "convergence_epsilon": 0.001,
+      "lr_decay_per_iteration": 0.8, "steps_first_iteration_multiplier": 2, "sub_batch": 4096
+    },
+    "warmup_epochs": 15,
+    "em_epochs": 10
+  }
+}

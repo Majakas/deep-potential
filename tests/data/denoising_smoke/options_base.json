@@ -1,0 +1,127 @@
+{
+    "df": {
+        "training_method": "FlowMatching",
+        "time_scheduler_type": "power_law",
+        "time_scheduler_param": 3.018241746758087,
+        "seed": 42,
+        "validation_frac": 0.25,
+        "checkpoint_frequency_epochs": 10000,
+        "spatial_flow_opts": {
+            "loss_opts": {
+                "kinetic_reg": 0.0,
+                "jacobian_reg": 0.0,
+                "sb_constant": 0.0
+            },
+            "lr_opts": {
+                "type": "CosineAnnealing",
+                "init": 0.00096792058145326,
+                "lr_factor": 1e-05,
+                "num_cycles": 1,
+                "decay_factor": 0.5,
+                "warmup_epochs": 50
+            },
+            "n_epochs": 1441,
+            "batch_size": 415,
+            "vector_field_opts": {
+                "base_dist_dim": 3,
+                "type": "SHPosTimeResMLP",
+                "width": 117,
+                "depth": 11,
+                "time_embedding_dim": 54,
+                "sh_max_l": 6,
+                "normalize_SH": true,
+                "include_SH": true,
+                "include_r2": false
+            }
+        },
+        "conditional_velocity_flow_opts": {
+            "loss_opts": {
+                "kinetic_reg": 0.0,
+                "jacobian_reg": 0.0,
+                "sb_constant": 0.0
+            },
+            "lr_opts": {
+                "type": "CosineAnnealing",
+                "init": 0.0007685708131762686,
+                "lr_factor": 1e-07,
+                "num_cycles": 1,
+                "decay_factor": 0.5,
+                "warmup_epochs": 2
+            },
+            "n_epochs": 567,
+            "batch_size": 378,
+            "vector_field_opts": {
+                "base_dist_dim": 6,
+                "type": "FilmFourierResMLP",
+                "width": 89,
+                "depth": 19,
+                "time_embedding_dim": 18,
+                "pos_embedding_dim": 48,
+                "pos_max_freq": 9,
+                "film_width": 119,
+                "film_depth": 3
+            }
+        },
+        "benchmarking_r0": 8.277
+    },
+    "flow_sampling": {
+        "seed": 42,
+        "n_samples": 4194304,
+        "sample_batch_size": 8192,
+        "grad_batch_size": 2048
+    },
+    "Phi": {
+        "seed": 42,
+        "loss_opts": {
+            "alpha": 1.0,
+            "lambda_": 1.0,
+            "lambda_selection_function": 0.01,
+            "beta": 1.0,
+            "l2_potential": 0.1,
+            "l2_selection_function": 0.1,
+            "gamma": 0.0
+        },
+        "potential_nn_opts": {
+            "type": "MLP",
+            "width": 128,
+            "depth": 4
+        },
+        "selection_function_opts": {
+            "type": "MLP",
+            "width": 128,
+            "depth": 4
+        },
+        "lr_opts": {
+            "type": "CosineAnnealing",
+            "init": 0.005,
+            "lr_factor": 1e-05,
+            "num_cycles": 1,
+            "decay_factor": 0.5,
+            "warmup_epochs": 2
+        },
+        "n_epochs_selfn": 300,
+        "n_epochs_noselfn": 300,
+        "batch_size": 16384,
+        "validation_frac": 0.25,
+        "checkpoint_frequency_epochs": 1000,
+        "frameshift_opts": {
+            "omega": 0,
+            "omega_trainable": false,
+            "r0": 0,
+            "r0_trainable": false,
+            "v0_x": 0,
+            "v0_x_trainable": false,
+            "v0_y": 0,
+            "v0_y_trainable": false,
+            "v0_z": 0,
+            "v0_z_trainable": false
+        }
+    },
+    "best_flow_provenance": {
+        "spatial_trial": 212,
+        "spatial_options": "position/options_optuna/options_212.json",
+        "velocity_trial": 251,
+        "velocity_options": "velocity/options_optuna/options_251.json",
+        "note": "time_scheduler_param is taken from the velocity trial (tuned); the spatial study used a fixed scheduler param during training."
+    }
+}
