@@ -1,58 +1,57 @@
-# Environments
+# Environment
 
-One conda environment, in two steps, because **JAX's accelerator wheel differs by GPU vendor**
-and everything else is identical.
+Deep Potential runs in a conda environment that is created in three steps. The JAX package
+depends on the GPU vendor and is installed separately; all other packages are the same on every
+machine.
 
 ```
 env/
-├── environment.yml    conda env: python and the accelerator-independent stack
+├── environment.yml    conda environment: Python and the packages that do not depend on the GPU
 ├── jax-cuda.txt       JAX for NVIDIA GPUs
 └── jax-rocm.txt       JAX for AMD GPUs
 ```
 
-## Creating the environment
+## Installation
 
 ```bash
-# 1. Base env (same everywhere)
+# 1. Base environment
 mamba env create -f env/environment.yml -n py312jax
 conda activate py312jax
 
-# 2. The accelerator-specific JAX wheel: pick ONE
+# 2. JAX for the GPU vendor: install one of the two
 pip install -r env/jax-cuda.txt     # NVIDIA
 pip install -r env/jax-rocm.txt     # AMD
 
-# 3. The library itself, editable
+# 3. The library, in editable mode
 pip install -e '.[workflow,optuna,dev]'
 ```
 
-Step 3 is what makes `import deeppot` work from any directory, with no `sys.path`
-manipulation. If you skip it, nothing else will work.
+Step 3 is required: it makes `deeppot` importable from any directory.
 
-JAX's CUDA and ROCm builds do not coexist in one environment. If you run on both kinds of GPU,
-make a second environment for the other one at the same package versions, so results from the
-two are produced by the same code.
+The CUDA and ROCm builds of JAX cannot be installed in the same environment. To run on both
+kinds of GPU, create a second environment with the same package versions.
 
-## Where the environment is activated
+## Activation in the workflow
 
-The workflow never activates an environment itself. Each profile's `env.sh` sources a
-`site.sh` beside it when one exists, and that file, which is yours and untracked, holds the
-activation and any module lines (`workflow/profiles/README.md`). So what differs between
-machines is declared in two places, here and in the profile, and nowhere in the Snakefile.
+The workflow does not activate an environment. The `env.sh` of each profile sources a file
+`site.sh` in the same directory, if it exists. This file is not tracked and contains the
+activation command and any module commands of the machine (see
+[workflow/profiles/README.md](../workflow/profiles/README.md)).
 
-## Verifying
+## Verification
 
 ```bash
-python -c "import jax; print(jax.devices())"          # must list a GPU, not just CPU
+python -c "import jax; print(jax.devices())"          # should list a GPU
 cd /tmp && python -c "import deeppot; print(deeppot.provenance())"
 ```
 
-The second command deliberately runs from `/tmp`: if it works there, the install is real
-rather than an accident of the working directory.
+The second command is run from another directory to confirm that the package is installed and
+not only importable from the repository root.
 
-## Pinning for a paper
+## Recording the environment for a publication
 
-The versions in `environment.yml` are floors, not pins. Record the exact resolved environment
-next to published results:
+`environment.yml` gives minimum versions, not exact ones. To record the exact environment used
+for published results:
 
 ```bash
 conda env export --no-builds > environment.lock.yml

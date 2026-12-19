@@ -1,23 +1,23 @@
 # Workflow profiles
 
-**All differences between machines live here and nowhere else.** The Snakefile declares only
-logical resources (`threads`, `mem_mb`, `runtime`, `slurm_jobname`); a profile translates those
-into its machine's terms and supplies the shell preamble. One workflow and a few small profiles
-mean a rule added once works everywhere.
+A profile contains the settings of one machine. The Snakefile declares only generic resources
+(`threads`, `mem_mb`, `runtime`, `slurm_jobname`). A profile translates them into the terms of
+its machine and provides the shell commands that are run before each rule. The same workflow
+therefore runs on every machine.
 
 ```
 profiles/
-├── local/    one machine, one GPU, no scheduler: the rules run one after another
+├── local/    one machine, one GPU, no scheduler: rules run one after another
 ├── node/     one machine, several GPUs, no scheduler: one rule per GPU
-└── slurm/    a SLURM cluster, one job per rule: a template to copy and fill in
+└── slurm/    a SLURM cluster, one job per rule: a template to copy and complete
 ```
 
-Each profile is two files:
+Each profile consists of two files:
 
-- `config.yaml`: executor, job limits, `default-resources`, and per-rule `set-resources`
-  overrides. It also sets `cluster=<name>`, the directory name, which the Snakefile uses to
-  find the matching `env.sh`.
-- `env.sh`: the shell preamble, sourced before every rule by `shell.prefix`.
+- `config.yaml`: the executor, job limits, `default-resources` and per-rule `set-resources`. It
+  also sets `cluster=<name>` to the name of the profile directory, which the Snakefile uses to
+  locate `env.sh`.
+- `env.sh`: shell commands that are sourced before every rule (through `shell.prefix`).
 
 ## Usage
 
@@ -27,15 +27,15 @@ cd runs/<name>
 ../../bin/dpot-run --profile node   all_bestfit
 ```
 
-`dpot-run` takes the profile from `--profile`, else from `$DPOT_CLUSTER`, else `local`. It is a
-thin wrapper: `snakemake --snakefile ../../workflow/Snakefile --workflow-profile
-../../workflow/profiles/<name> <target>` is the same call.
+`dpot-run` uses the profile given by `--profile`, otherwise `$DPOT_CLUSTER`, otherwise `local`.
+It is equivalent to `snakemake --snakefile ../../workflow/Snakefile --workflow-profile
+../../workflow/profiles/<name> <target>`.
 
-## site.sh: your machine's environment
+## Environment activation: site.sh
 
-How the Python environment is activated (a conda line, a module, a path) belongs to a machine,
-not to the workflow, so no tracked file contains it. Every `env.sh` here sources a file `site.sh`
-beside it when one exists. Put your activation there:
+The way the Python environment is activated (a conda command, a module, a path) depends on the
+machine and is not stored in a tracked file. Every `env.sh` sources a file `site.sh` in the same
+directory, if it exists. For example:
 
 ```bash
 # workflow/profiles/local/site.sh
@@ -43,57 +43,59 @@ source ~/miniforge3/etc/profile.d/conda.sh
 conda activate py312jax
 ```
 
-`site.sh` is ignored by git. Without one, activate the environment in the shell that calls
-`dpot-run`; with a scheduler that is not enough, because a job may inherit nothing from the
-shell that submitted it.
+`site.sh` is ignored by git. Without it, the environment has to be active in the shell that
+calls `dpot-run`. With a scheduler this is not sufficient, because a job does not necessarily
+inherit the environment of the shell that submitted it.
 
-## Your own cluster
+## Adding a profile for another machine
 
-Copy the closest profile to `profiles/<name>/`, set `cluster=<name>` in its `config.yaml`,
-adjust partitions and GPU flags there and the environment in `site.sh`. A directory under
-`profiles/` other than the three above is ignored by git, so a site's profile stays out of the
-shared history. Then check that the translation resolves without running anything:
+Copy the most similar profile to `profiles/<name>/`, set `cluster=<name>` in its `config.yaml`,
+adjust the partitions and GPU options, and put the environment activation in `site.sh`.
+Directories under `profiles/` other than the three listed above are ignored by git, so a site
+profile is not committed. A dry run checks the profile without executing any job:
 
 ```bash
 cd runs/<name>
 ../../bin/dpot-run --profile <name> -n all_bestfit
 ```
 
-## Resource contract
+## Resources
 
-Rules declare generic resources; profiles override. Almost every rule wants a GPU, so
-`default-resources` grants one and `set-resources` takes it away from the exceptions:
+Rules declare generic resources, and profiles can override them. Most rules require a GPU, so
+`default-resources` assigns one and `set-resources` removes it for the exceptions:
 
-| Rule | Needs |
+| Rule | Resources |
 |---|---|
 | `train_flows`, `sample_from_flows`, `sample_for_plots`, `calculate_gradients` | GPU, long runtime |
 | `train_potential`, `train_analytic_potential`, `em_estep_shard`, `em_iteration` | GPU, long runtime |
 | `plot_*` | GPU, short runtime |
-| `combine_gradients` | **CPU only**, 8 GB, 20 min |
-| `split_params`, `generate_x0v0_*`, `snapshot_provenance`, `em_chain_config`, `em_export` | local, never submitted |
+| `combine_gradients` | CPU only, 8 GB, 20 min |
+| `split_params`, `generate_x0v0_*`, `snapshot_provenance`, `em_chain_config`, `em_export` | run locally, never submitted |
 
-When adding a CPU-only rule, add it to `set-resources` in every scheduler profile; otherwise
-it occupies a GPU.
+Notes:
 
-Give a profile's `runtime` a unit (`"20m"`). Snakemake reads a bare number there as seconds,
-and `runtime: 20` becomes a one-minute limit. A rule's own `runtime=` in a Snakefile is in
-minutes, and it beats `default-resources`.
+- A new CPU-only rule has to be added to `set-resources` in every scheduler profile. Otherwise
+  it is assigned a GPU.
+- A `runtime` in a profile needs a unit (`"20m"`). Snakemake interprets a number without a unit
+  in a profile as seconds. A `runtime=` in a rule of the Snakefile is in minutes and takes
+  precedence over `default-resources`.
+- GPU options belong in the `constraint` and `gres` resources, not in `slurm_extra`. The SLURM
+  plugin rejects `--constraint`, `--gres` and `--gpus` in `slurm_extra` without an error message
+  in the log, and the workflow then waits with no job in the queue.
 
-GPU flags go in the `constraint` and `gres` resources, not `slurm_extra`. The SLURM plugin
-refuses `--constraint`, `--gres` and `--gpus` there, and the refusal does not reach the log:
-the controller waits with nothing in the queue.
+## The node profile on shared machines
 
-## The node profile and shared machines
+On a machine without a scheduler, several users can start jobs on the same GPU. The `node`
+profile therefore uses one lock per GPU. Each rule takes the first free GPU listed in
+`DPOT_GPUS` (by default all GPUs of the machine) and holds its lock until the rule finishes. The
+locks are per machine and not per user, so they are respected by everyone who runs through this
+profile. A job started outside the workflow takes no lock and should use a GPU that is not
+listed in `DPOT_GPUS`.
 
-On a node without a scheduler nothing stops two people from using one GPU, so the `node`
-profile takes a lock per GPU: each rule pins the first free GPU of `DPOT_GPUS` (default: all of
-the node's) and holds its lock until the rule's shell exits. The locks are per node, not per
-user, so everyone who runs through this profile sees them. A job started by hand takes no
-lock; give it GPUs outside `DPOT_GPUS`.
+`max-threads: 1` makes every rule occupy one slot, so `--cores` is the number of rules that run
+at the same time. It should equal the number of GPUs in `DPOT_GPUS`.
 
-`max-threads: 1` makes every rule one slot, so `--cores` is the number of rules that run at
-once. Keep it equal to the number of GPUs in `DPOT_GPUS`.
-
-Start the controller inside tmux or screen: the rules are its children and end with it. Run
-one controller per run directory. Snakemake keeps its state in the run directory, and two
-controllers there, or one on each of two machines that share the disk, corrupt it.
+The workflow should be started inside tmux or screen, because the rules are child processes of
+the Snakemake process and end with it. Only one Snakemake process may run in a run directory at
+a time. Snakemake stores its state in the run directory, and two processes in the same
+directory, including processes on two machines that share the filesystem, corrupt this state.

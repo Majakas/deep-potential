@@ -3,9 +3,9 @@
 #   flow training -> flow benchmarking -> sampling + DF gradients
 #     -> potential training -> potential benchmarking
 #
-# Toy hyperparameters (6 epochs, 32x2 networks -- see options.json), so the fit is
-# meaningless. This checks the pipeline RUNS and produces its artefacts. ~3.5 min.
-# For a fit worth looking at, use ../pipeline_400pc_long.
+# The hyperparameters are very small (6 epochs, 32x2 networks, see options.json), so the
+# fit itself is not meaningful. The test checks that every stage runs and writes its
+# outputs. It takes about 5 minutes on one GPU. ../pipeline_400pc_long uses realistic settings.
 #
 # Run it from this directory -- outputs land here:
 #   models/df/flow/   models/Phi/   data/df_gradients.h5   plots/{df,potential}/members/

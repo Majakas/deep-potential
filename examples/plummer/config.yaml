@@ -1,5 +1,5 @@
 # A Plummer sphere in units G = M = a = 1, observed from its centre: the smallest complete run.
-# NOTES.md says what it shows. Paths are relative to this directory.
+# README.md describes the example. Paths are relative to this directory.
 
 input_data: "data/plummer.h5"   # written by make_data.py
 params_file: options.json

@@ -1,106 +1,76 @@
-# 400 pc pipeline — full run
+# 400 pc pipeline with realistic settings
 
-A realistic fit on the 400 pc dataset. One `fit_all` call does everything: trains the
-conditional flow, benchmarks it, samples it and evaluates DF gradients, then trains
-Φ(x), n(x) and Ω and benchmarks those.
+This directory runs a complete fit on the 400 pc test dataset with realistic hyperparameters. A
+single `fit_all` call trains the conditional flow, benchmarks it, samples it and evaluates the
+gradients of the distribution function, and then trains and benchmarks Φ(x), n(x) and the
+rotation rate Ω.
 
-The sibling `../pipeline_400pc` is the 3-minute smoke version with toy networks; this
-one is meant to produce a fit you actually look at.
+`../pipeline_400pc` is a faster version with very small networks, which only checks that every
+stage runs.
 
-## How to run it
+## Usage
 
 ```bash
-conda activate py312jax           # your environment
-export CUDA_VISIBLE_DEVICES=0     # pin a GPU on a shared machine
+conda activate py312jax           # or the name of your environment
+export CUDA_VISIBLE_DEVICES=0     # select a GPU on a shared machine
 cd tests/pipeline_400pc_long
-./run.sh 2>&1 | tee run.log
+PYTHONUNBUFFERED=1 ./run.sh 2>&1 | tee run.log
 ```
 
-`2>&1 | tee run.log` keeps a copy of the output while still showing it live. If the
-progress bars stall in the log but the terminal looks fine, prefix with
-`PYTHONUNBUFFERED=1` — Python block-buffers stdout when it is a pipe rather than a
-terminal.
+`PYTHONUNBUFFERED=1` keeps the progress output in the log up to date, because Python buffers
+standard output when it is written to a pipe.
 
-To leave it running after you disconnect:
+To keep the run going after disconnecting, start it inside tmux or screen, or use:
 
 ```bash
 nohup ./run.sh > run.log 2>&1 &
-tail -f run.log                   # follow along; Ctrl-C stops watching, not the run
-```
-
-### Check it started on the GPU
-
-```bash
-nvidia-smi
-```
-
-Look at **memory**, not utilization: a healthy run holds ~61 GB (JAX preallocates
-~75% of the card). Utilization swings between ~90% during training and 0% during the
-plotting and benchmarking phases, so a single glance often catches an idle GPU on a
-perfectly healthy run.
-
-If `python` cannot import `deeppot`, `conda activate` did not take effect — that
-happens when it runs from a script rather than an interactive shell. Check with:
-
-```bash
-which python                      # expect .../envs/py312jax/bin/python
-python -c "import jax; print(jax.devices())"
+tail -f run.log
 ```
 
 ## Runtime
 
-**About a minute on an A100** for all 700 flow epochs and 140 potential epochs.
+The run takes about 9 minutes on one NVIDIA A100, for 700 flow epochs and 140 potential epochs.
 
-That is worth internalising, because the naive estimate is badly wrong. The smoke
-version takes ~28 s for *6* flow epochs, which looks like ~4.6 s/epoch and predicts
-hours here. It isn't: nearly all of those 28 s are JIT compilation, a fixed cost paid
-once. The marginal cost per epoch is milliseconds.
-
-Actual scale: 200k stars, 25% validation → 150k training, batch 8192 → ~18 steps per
-epoch, so 700 epochs is ~12,600 steps at roughly 3 ms each.
-
-**At this problem size the pipeline is compilation- and dispatch-bound, not
-compute-bound.** Epochs are nearly free, so raise them rather than agonising over
-them. The corollary matters more: timings measured here do not extrapolate to GDR3
-scale, where the DF-gradient and denoising E-step passes over ~4×10⁶ stars are
-genuinely compute-bound. Measure cost at the scale you care about.
+The dataset is small (200,000 stars, of which 150,000 are used for training, in batches of
+8,192), so one epoch has about 18 steps and takes a fraction of a second. A large part of the
+runtime is JIT compilation, the evaluation of the gradients and plotting. Timings from this test
+therefore cannot be extrapolated to large catalogues, where the gradient evaluation and the
+training dominate.
 
 ## Outputs
 
-All written into this directory, gitignored:
+The outputs are written into this directory and are ignored by git:
 
 ```
-models/df/flow/          the conditional flow (spatial + velocity halves)
-models/Phi/              Phi(x), n(x) and Omega
-data/df_gradients.h5     sampled phase-space points and DF gradients
-plots/df/members/flow_0/         flow diagnostics — sample densities, loss curves
-plots/potential/members/Phi_0/  potential diagnostics — rho, accelerations, n_true,
-                                non-stationarity marginals, parameter evolution
+models/df/flow/                  the conditional flow (spatial and velocity parts)
+models/Phi/                      Φ(x), n(x) and Ω
+data/df_gradients.h5             the sampled phase-space points and their gradients
+plots/df/members/flow_0/         flow diagnostics: sample densities, loss curves
+plots/potential/members/Phi_0/   potential diagnostics: density, accelerations, tracer density,
+                                 residuals, parameter evolution
 ```
 
-Start with `plots/potential/members/Phi_0/2d_rho_slices_x_y.png` and
-`potential_param_evolution_combined.png` — the latter shows Ω converging, which this
-config trains (`omega_trainable: true`, starting at −0.25).
+Two figures give a first overview: `plots/potential/members/Phi_0/2d_rho_slices_x_y.png` shows
+the density, and `potential_param_evolution_combined.png` shows the convergence of Ω, which is
+trained in this configuration (`omega_trainable: true`, starting from −0.25).
 
-To rerun from scratch, delete the outputs first — `fit_all` otherwise loads the
-existing checkpoints instead of retraining:
+`fit_all` loads existing checkpoints instead of retraining. To repeat the run from the start,
+remove the outputs first:
 
 ```bash
 rm -rf models data plots
 ```
 
-## What this config does differently
+## Differences from the short pipeline
 
-Compared with the smoke version:
-
-| | smoke | this |
+| | `pipeline_400pc` | `pipeline_400pc_long` |
 |---|---|---|
-| flow epochs | 6 | 700 |
-| flow network | 32 × 2 | 64 × 4 |
-| potential | MLP 32 × 2 | ResNet 64 × 4 |
-| potential epochs | 10, no selfn | 140, with selfn |
-| frame | at rest at the origin | r₀ = 8.277 kpc, Ω = −0.25 **trainable** |
+| Flow epochs | 6 | 700 |
+| Flow network | 32 × 2 | 64 × 4 |
+| Potential network | MLP 32 × 2 | ResNet 64 × 4 |
+| Potential training | 10 epochs, no tracer-density network | 140 epochs, with the tracer-density network |
+| Frame | at rest at the origin | r₀ = 8.277 kpc, Ω = −0.25, trainable |
 
-`--potential-ignore-nobs` makes this the *conditional* method: observed counts are
-ignored, and the trained selection-function network becomes a proxy for the true
-tracer density, n(x) ∝ 1/selfn(x).
+The option `--potential-ignore-nobs` selects the conditional method. The observed star counts
+are not used, and the trained network for the tracer density (called the selection-function
+network in the code) represents the true tracer density, n(x) ∝ 1/selfn(x).

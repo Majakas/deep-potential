@@ -5,9 +5,9 @@
 #   flow training -> flow benchmarking -> sampling + DF gradients
 #     -> potential training -> potential benchmarking
 #
-# Unlike ../pipeline_400pc (6 epochs, toy networks, ~3 min), this uses 700 flow
-# epochs and 140 potential epochs on width-64 depth-4 networks, so the result is
-# meant to be looked at. Expect hours, not minutes.
+# Unlike ../pipeline_400pc (6 epochs, very small networks), this uses 700 flow epochs
+# and 140 potential epochs on width-64 depth-4 networks. It takes about 9 minutes on
+# one GPU.
 #
 # Run it from this directory -- outputs land here:
 #   models/df/flow/   models/Phi/   data/df_gradients.h5   plots/{df,potential}/members/

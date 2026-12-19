@@ -1,212 +1,261 @@
 # Running Deep Potential
 
-Everything is organised around one unit, the **run**: a directory with two input files and
-one output tree. This page says what a run is, how to start one, and how a project built
-from many runs stays readable. [examples/plummer/](../examples/plummer/) is a complete run
-that takes about 20 minutes on one GPU; read it alongside this page.
+This page describes how an analysis is organised and run: the run directory, the workflow and
+its targets, the output layout, the configuration files, hyperparameter search and the denoising
+stage. [examples/plummer/](../examples/plummer/) is a complete run that takes about 20 minutes
+on one GPU and can be read alongside this page.
 
-## A run
+## The run directory
+
+An analysis is organised as a run, which is a directory with two input files and one output
+tree:
 
 ```
 runs/<name>/
-  config.yaml     orchestration: the dataset, ensemble sizes, error sources, plots
+  config.yaml     the dataset, ensemble sizes, sources of uncertainty, plots
   options.json    model hyperparameters: the flows, the sampling, the potential
-  NOTES.md        what the run is for, the command that started it, what happened
+  NOTES.md        purpose of the run, the command that started it, its status
   outputs/        everything the workflow writes
 ```
 
-The split between the two input files is the point. `config.yaml` says *what is fitted
-and how many times*; `options.json` says *with which model*. Changing the number of
-potentials is a config edit; changing a network's width is an options edit.
+`config.yaml` specifies what is fitted and how many times. `options.json` specifies the models.
+For example, the number of potentials in the ensemble is set in `config.yaml`, and the width of
+a network in `options.json`.
 
-Nothing outside the run directory is written, and paths inside `config.yaml` are relative
-to it. A run is therefore movable and self-describing: `outputs/provenance/` holds the
-config and options as they were run, the package version and the git commit.
+The workflow writes only inside the run directory, and paths in `config.yaml` are relative to
+it. `outputs/provenance/` records the configuration and options as they were used, the package
+version and the git commit.
 
-`runs/` is not tracked by git. The library is versioned; a run is reproduced from its two
-input files, its data and the commit recorded in its provenance.
+The `runs/` directory is not tracked by git. A run can be reproduced from its two input files,
+its data and the commit recorded in its provenance.
 
-## Starting one
+## Starting a run
 
 ```bash
 cd runs/<name>
-../../bin/dpot-run -n all_bestfit     # dry run: what would be done
-../../bin/dpot-run all_bestfit        # do it
+../../bin/dpot-run -n all_bestfit     # dry run: list the jobs that would be executed
+../../bin/dpot-run all_bestfit        # execute them
 ```
 
-`dpot-run` is a thin wrapper around `snakemake`. It picks a profile (`--profile <name>`,
-else `$DPOT_CLUSTER`, else `local`) and passes every other argument through. The profile
-is the only place where machines differ, see
+`dpot-run` is a wrapper around `snakemake`. It selects a profile (`--profile <name>`, otherwise
+`$DPOT_CLUSTER`, otherwise `local`) and passes all other arguments to Snakemake. Profiles hold
+the machine-specific settings and are described in
 [workflow/profiles/README.md](../workflow/profiles/README.md).
 
-The workflow is resumable. A step whose output exists and is newer than its inputs is
-skipped, so the same command restarts a run that was interrupted, and a dry run that
-prints "Nothing to be done" means the run is complete.
+The workflow can be resumed. A step whose output exists and is newer than its inputs is skipped,
+so repeating the command continues an interrupted run. A dry run that reports "Nothing to be
+done" indicates that the run is complete.
 
-Targets:
+### Targets
 
-| Target | What it makes |
+| Target | Result |
 |---|---|
-| `all_flows` | the flow ensemble only |
-| `all_df_diagnostics` | flows, the shared sample, gradients and the DF figures |
-| `all_bestfit` | the main fit: flows, gradients, the potential ensemble, figures |
-| `all_potential` | the potential ensemble on gradients that already exist (`gradients_file`) |
-| `all_bootstrap`, `all_resample`, `all_x0v0`, `all_realization` | one error source each |
-| `all` | the main fit and every enabled error source |
-| `all_em` | the EM chains of a run with an `em:` block (below) |
+| `all_flows` | the flow ensemble |
+| `all_df_diagnostics` | the flows, the shared sample, the gradients and the distribution-function figures |
+| `all_bestfit` | the main fit: flows, gradients, the potential ensemble and figures |
+| `all_potential` | the potential ensemble, fitted to existing gradients (`gradients_file`) |
+| `all_bootstrap`, `all_resample`, `all_x0v0`, `all_realization` | one source of uncertainty each (see below) |
+| `all` | the main fit and every enabled source of uncertainty |
+| `all_em` | the EM chains of a run with an `em:` block (see "Denoising") |
 
-## What a run does
+## Pipeline stages
 
 ```
-train_flows            n_flows conditional flows, each its own job
-sample_from_flows      one shared sample of phase-space points from all flows
-calculate_gradients    each flow's ln f and its gradients at those points
-combine_gradients      a robust mean across the flows, per point
-train_potential        n_potentials fits of Phi(x), n(x) and the frame to those gradients
+train_flows            n_flows conditional flows, one job each
+sample_from_flows      one shared sample of phase-space points drawn from all flows
+calculate_gradients    ln f and its gradients at those points, for each flow
+combine_gradients      a robust mean over the flows at each point
+train_potential        n_potentials fits of Phi(x), n(x) and the frame to the combined gradients
 plot_*                 diagnostic figures (python -m deeppot.diagnostics)
 ```
 
-Nothing is a single fit. The flows are an ensemble because one flow's gradient error is
-not known from that flow alone; the sample is shared so that the flows can be compared and
-combined point by point; the potentials are an ensemble for the same reason as the flows.
-The ensemble sizes are config values (`n_flows`, `n_potentials`), never part of a name.
+Both the flows and the potentials are trained as ensembles. The error of a single flow's
+gradients cannot be estimated from that flow alone, so several flows are evaluated at one shared
+sample and combined point by point. The potentials are an ensemble for the same reason. The
+ensemble sizes are set by `n_flows` and `n_potentials` in `config.yaml`.
 
-The output tree mirrors this:
+## Output layout
 
 ```
 outputs/
-  provenance/        the inputs as run, and a manifest
-  <source>/
-    models/          df/flow_<k>/ and Phi_n<N>/Phi_<j>/, the checkpoints
-    data/            df_samples, df_gradients_individual/, df_gradients_n<N>.h5
-    logs/            one .out and .err per job
-    plots/           df/ and potential/, see the README's "A run's structure"
+  provenance/        the inputs as used, and a manifest
+  <source>/          bestfit, bootstrap_<i>, resample_<i>, realization_<i>, x0v0_<i>
+    models/          checkpoints: df/flow_<k>/ and Phi_n<N>/Phi_<j>/
+    data/            df_samples, df_gradients_individual/ (per flow), df_gradients_n<N>.h5 (combined)
+    logs/            one .out and one .err file per job
+    plots/           diagnostic figures
 ```
 
-### Sources: the error budget
+The figures of a source are written by `python -m deeppot.diagnostics` (workflow rules
+`plot_df_suites` and `plot_potential_suites`) into `plots.output_dir`, which defaults to
+`outputs/<source>/plots`:
+
+```
+plots/
+  df/                  figures made from the saved gradients and samples
+  potential/           figures made from the trained potentials
+    metadata.json      inputs with hashes, axis limits, the files written, what was skipped
+    ensemble/          figures of the whole ensemble, one folder per suite (`plots.suites`)
+    members/           figures of single flows or potentials
+```
+
+- Member figures are not drawn by default. Set `plots.member_plots: true` or pass
+  `--member-plots` to draw each potential into `members/Phi_<i>/`.
+- A plotting stage does not overwrite existing figures. To draw a set again, set
+  `plots.output_dir` to a new directory or remove the old one first.
+- Several suites are specific to the Milky Way (`clearpotential_projections`,
+  `mw2022_comparison`, `tomography`, `projections_*`). In these, heights are measured from the
+  Galactic plane, with the height of the Sun set by `plots.z_sun`.
+
+## Sources of uncertainty
 
 `<source>` is `bestfit` for the main fit. Each further source repeats the pipeline on a
-variation of the input, so the spread across sources is one term of the error budget:
+variation of the input. The spread over the members of a source estimates one contribution to
+the uncertainty:
 
-| Source | Varies | Reads |
+| Source | What varies | Input |
 |---|---|---|
-| `bootstrap_<i>` | which stars (shot noise) | `<input_dir>/bootstrap/<input_basename>_bootstrap_<i>.h5` |
-| `resample_<i>` | each star within its measurement error | `<input_dir>/resample/…_resample_<i>.h5` |
-| `realization_<i>` | an independent draw of the same population (a mock) | `<input_dir>/realization/…_realization_<i>.h5` |
-| `x0v0_<i>` | the assumed position and velocity of the system's centre | nothing new: it refits the potential on the bestfit gradients |
+| `bootstrap_<i>` | the stars in the sample (sampling noise) | `<input_dir>/bootstrap/<input_basename>_bootstrap_<i>.h5` |
+| `resample_<i>` | each star, within its measurement uncertainty | `<input_dir>/resample/…_resample_<i>.h5` |
+| `realization_<i>` | an independent draw of the same population (mocks) | `<input_dir>/realization/…_realization_<i>.h5` |
+| `x0v0_<i>` | the assumed position and velocity of the system's centre | none: the potential is refitted to the bestfit gradients |
 
-Sources are switched on in `config.yaml` (`enable_bootstrap: true`, `n_bootstrap: 8`, …).
-You make the input files; the workflow only reads them.
+Sources are enabled in `config.yaml` (`enable_bootstrap: true`, `n_bootstrap: 8`, and so on).
+The input files of a source are prepared by the user; the workflow only reads them.
 
 ## config.yaml
 
-The keys a first run needs:
+A minimal configuration:
 
 ```yaml
 input_data: "../../data/my_sample.h5"   # the catalogue, see data_format.md
 params_file: options.json
 n_flows: 4
 n_potentials: 4
-gaia_units: true        # the data are in kpc and 100 km/s
-mask_file: "../../data/my_mask.h5"      # optional: where the sample is trusted
+gaia_units: true                        # the data are in kpc and 100 km/s
+mask_file: "../../data/my_mask.h5"      # optional: the region where the sample is used
 ```
 
-Further keys, all optional: `potential_mask_file` (fit the potential inside a smaller mask
-than the one the sample was drawn in), `fraction_sampled_spatially_uniformly` (part of the
-sample at positions uniform in the mask), `samples_file` and `gradients_file` (reuse
-another run's sample or gradients), `suffix`, the `enable_*` and `n_*` keys of the error
-sources, an `x0v0:` block with the centre's values and errors, a `plots:` block, and an
-`em:` block. `workflow/rules/common.smk` reads them all and says what each does.
+Optional keys include:
+
+- `potential_mask_file`: fit the potential inside a smaller mask than the one used for sampling.
+- `fraction_sampled_spatially_uniformly`: draw part of the sample at positions uniform in the
+  mask.
+- `samples_file`, `gradients_file`: reuse the sample or the gradients of another run.
+- `suffix`: a label appended to the names of the output files.
+- `enable_*` and `n_*` for the sources of uncertainty, and an `x0v0:` block with the values and
+  uncertainties of the centre.
+- `plots:` for the diagnostic figures and `em:` for the denoising stage.
+
+All keys are read in `workflow/rules/common.smk`, which documents each of them.
 
 ## options.json
 
-Three blocks, each read by one stage:
+The file has three blocks, each read by one stage:
 
-- `df`: the flows. `spatial_flow_opts` for n(x), `conditional_velocity_flow_opts` for
-  p(v | x): network (`vector_field_opts`), learning-rate schedule, epochs, batch size.
-- `flow_sampling`: the size of the shared sample and the batch sizes of the evaluation.
-- `Phi`: the potential fit. `potential_nn_opts` for Phi, `selection_function_opts` for
-  ln n, `loss_opts` for the weights of the loss terms, and `frameshift_opts` for the frame
-  in which the distribution is assumed stationary: the centre's distance `r0`, its velocity
-  `v0_*`, the rotation rate `omega`, each with a `_trainable` flag.
+- `df`: the flows. `spatial_flow_opts` describes the flow for n(x) and
+  `conditional_velocity_flow_opts` the flow for p(v | x). Each holds the network
+  (`vector_field_opts`), the learning-rate schedule, the number of epochs and the batch size.
+- `flow_sampling`: the size of the shared sample and the batch sizes used to evaluate it.
+- `Phi`: the potential fit. `potential_nn_opts` describes the network for Φ,
+  `selection_function_opts` the network for ln n, and `loss_opts` the weights of the loss terms.
+  `frameshift_opts` sets the frame in which the distribution is assumed to be stationary: the
+  distance of the centre `r0`, its velocity `v0_*` and the rotation rate `omega`, each with a
+  `_trainable` flag.
 
-The workflow splits the file into its three blocks and each stage depends on its own
-block only, so editing `Phi` does not retrain the flows.
+The workflow splits the file into these blocks, and each stage depends only on its own block.
+Editing `Phi` therefore does not cause the flows to be retrained.
 
-Two settings are fixed by convention and should not be searched: `lambda_` (the penalty on
-negative density) stays 1 and `lambda_selection_function` stays 0, because the objective a
-search would use cannot see what they protect.
+Two loss weights should be left at their defaults and not included in a search: `lambda_`, the
+penalty on negative density, at 1, and `lambda_selection_function` at 0. The validation loss
+used in a search is not sensitive to negative densities, so a search would reduce the penalty
+without any visible cost.
 
-## Choosing hyperparameters
+## Hyperparameter search
 
-Flow and potential hyperparameters come from a search, `python -m deeppot.flow_search`
-(one optuna study per component: `spatial`, `velocity`, `potential`). The usual sequence
+Flow and potential hyperparameters are selected with `python -m deeppot.flow_search`, which runs
+one Optuna study per component (`spatial`, `velocity`, `potential`). A typical sequence, from
 inside a run directory:
 
 ```bash
-# 1. search the two flow components on the catalogue
+# 1. Search the two flow components on the catalogue.
 python -m deeppot.flow_search launch --data <catalogue> --options options.json \
     --search search_space_flows.json --study-dir studies/<site> --total-trials 32
-# 2. write the picked trials into an options file
+
+# 2. Write the selected trials into an options file.
 python -m deeppot.flow_search pick --study-dirs studies/<site> --component spatial  --options options.json --out picked.json
 python -m deeppot.flow_search pick --study-dirs studies/<site> --component velocity --options picked.json
-# 3. train the flows and make the gradients with them, then search the potential on the gradients
+
+# 3. Train the flows and compute the gradients, then search the potential on the gradients.
 ../../bin/dpot-run outputs/bestfit/data/df_gradients_n4.h5
 python -m deeppot.flow_search launch --data outputs/bestfit/data/df_gradients_n4.h5 \
     --options picked.json --search search_space_potential.json --components potential \
     --study-dir studies/<site> --total-trials 32
 python -m deeppot.flow_search pick --study-dirs studies/<site> --component potential --options picked.json
-# 4. the fit
+
+# 4. Run the fit.
 ../../bin/dpot-run all_bestfit
 ```
 
-`pick` does not take the nominally best trial. Every trial is scored on the same held-out
-rows, so the error of a difference between two trials is known; among the trials tied with
-the best within that error, `pick` takes the cheapest. The module docstring of
-`deeppot.flow_search` describes the study layout, resuming and the search-space file.
+`pick` does not necessarily select the trial with the lowest loss. All trials are scored on the
+same held-out rows, which gives the uncertainty of the difference between two trials. Among the
+trials that are consistent with the best one within that uncertainty, `pick` selects the
+cheapest. The module docstring of `deeppot.flow_search` describes the study layout, resuming a
+search and the search-space file.
 
-`<site>` is a label of your choice for the machines that share one filesystem. The studies
-are SQLite files: never let two machines that do not share a filesystem's locks write to
-one study.
+`<site>` is a label for a set of machines that share a filesystem. The studies are stored as
+SQLite files, so a study must not be written from machines that do not share file locking.
 
-## Measurement errors: the EM stage
+## Denoising
 
-With per-star astrometric errors in the catalogue, the flows can be trained on the
-distribution before the errors, by stochastic EM (`deeppot.denoising`, command
-`dpot-denoise`). In a run it is an `em:` block in `config.yaml`; `all_em` runs the chains,
-you choose the iterations to keep from their histories (`dpot-denoise select`), list them
-as `em.members`, and `all_bestfit` then uses them in place of freshly trained flows. The
-docstring of `workflow/rules/denoising.smk` has the block's keys, and
-`tests/denoising_smoke/` is a ten-minute end-to-end run of the stage.
+If the catalogue contains per-star astrometric uncertainties, the flows can be trained on the
+distribution before measurement errors, using stochastic expectation-maximisation
+(`deeppot.denoising`, command `dpot-denoise`). In a run this is configured by an `em:` block in
+`config.yaml`:
 
-## Many runs: names, notes and comparisons
+1. `dpot-run all_em` runs the EM chains.
+2. `dpot-denoise select` reports the iteration to keep for each chain, based on the chain
+   histories.
+3. The selected iterations are listed under `em.members`, and `all_bestfit` then uses them in
+   place of newly trained flows.
 
-A project is dozens of runs, so three habits keep it readable.
+The keys of the `em:` block are documented in `workflow/rules/denoising.smk`, and the required
+catalogue columns in [data_format.md](data_format.md). `tests/denoising_smoke/` runs the stage
+end to end in about ten minutes.
 
-**Names say what was fitted.** `<data>_<sample>_<case>`: the dataset, the volume or
-observation, then the model and its modifiers, for example `lmc_5kpc_plain`,
-`lmc_5kpc_plain_em`. No ensemble size, machine name, `_old` or `_v2` in a name. To rename,
-`mv old new && ln -s new old`, so configs that point at the old name still resolve.
+## Conditioning on labels
 
-**Each run keeps a `NOTES.md`.** What the run is for, the exact command that started it,
-decisions made along the way and why, and its status. A run whose notes are current can be
-picked up by someone else, or by you in three months.
+The flows and the tracer density can be conditioned on additional per-star labels, for example
+metallicity. The labels are stored in the catalogue (see [data_format.md](data_format.md)) and
+selected with `df.theta_names` in `options.json`. This feature is experimental: it is covered by
+unit tests, but it has not been shown to improve the recovered potential.
 
-**A variation is a new run, not an edit.** To test another frame, mask or prior, make a
-sibling directory with its own config and options. Siblings can share the expensive parts:
-`gradients_file: ../<parent>/outputs/bestfit/data/df_gradients_n4.h5` with the target
-`all_potential` fits new potentials on the parent's gradients and trains no flows. Never
-edit a finished run to try something: the outputs would no longer match the inputs beside
-them.
+## Organising a project
 
-A development run and a production run have the same shape and use the same workflow. They
-differ in the target, the ensemble sizes and the profile.
+A project usually consists of many runs. The following conventions keep them manageable.
 
-## Long jobs
+- Run names follow `<data>_<sample>_<case>`: the dataset, the volume or observation, then the
+  model and its modifiers, for example `lmc_5kpc_plain` and `lmc_5kpc_plain_em`. Names do not
+  contain ensemble sizes, machine names or version suffixes. To rename a run, use
+  `mv old new && ln -s new old`, so that configurations which refer to the old name still
+  resolve.
+- Each run has a `NOTES.md` with its purpose, the command that started it, the decisions taken
+  and its status.
+- A variation is a new run. To test another frame, mask or prior, create a sibling directory
+  with its own configuration and options instead of editing a finished run, so that the outputs
+  of every run remain consistent with its inputs. A sibling can reuse the expensive stages of
+  its parent: with `gradients_file: ../<parent>/outputs/bestfit/data/df_gradients_n4.h5` and the
+  target `all_potential`, new potentials are fitted to the parent's gradients and no flows are
+  trained.
 
-Training writes progress bars to stdout, which Python block-buffers when it is not a
-terminal. Run a long command as `PYTHONUNBUFFERED=1 <command> 2>&1 | tee <log>` inside
-tmux or screen. The workflow's own jobs log to `outputs/<source>/logs/`.
+Development and production runs have the same structure and use the same workflow. They differ
+in the target, the ensemble sizes and the profile.
 
-Identical runs are not bit-identical: GPU training is not deterministic. Before reading a
-difference between two fits, measure the difference between two reruns of one.
+## Practical notes
+
+- Training prints progress bars to standard output, which Python buffers when the output is not
+  a terminal. For long commands use `PYTHONUNBUFFERED=1 <command> 2>&1 | tee <log>` inside tmux
+  or screen. Jobs started by the workflow write their logs to `outputs/<source>/logs/`.
+- Training on a GPU is not deterministic, so two identical runs do not give identical numbers.
+  The difference between two repeats of the same fit should be measured before a difference
+  between two variants is interpreted.

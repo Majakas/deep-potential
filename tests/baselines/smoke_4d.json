@@ -25,7 +25,7 @@
   "truth_test_ll": -12.631035804748535,
   "clean_test_ll": -12.834627151489258,
   "final_test_ll": -12.822492122650146,
-  "_note": "Mean of two identical runs on Shared-GPU-02-A100 (NVIDIA A100, jax 0.10.0). The pipeline is not bit-reproducible run-to-run; observed spread recorded below. Regenerate with: python run_experiment.py --smoke",
+  "_note": "Mean of two identical runs on an NVIDIA A100 (jax 0.10.0). The pipeline is not bit-reproducible run-to-run; observed spread recorded below. Regenerate with: python run_experiment.py --smoke",
   "_observed_run_to_run_spread": {
     "L_k": 4.00543212890625e-05,
     "test_ll": 0.0010242462158203125,

@@ -1,12 +1,11 @@
 {
     "_comment": [
-        "Deliberately tiny hyperparameters for tests/pipeline_400pc/run.sh.",
-        "Same schema as a real run (df.spatial_flow_opts / df.conditional_velocity_flow_opts /",
-        "flow_sampling / Phi), so a schema change breaks this test -- which is the point.",
-        "The numbers are chosen for speed, NOT for a good fit. Nothing here should be",
-        "copied into a science run.",
+        "Very small hyperparameters for tests/pipeline_400pc/run.sh.",
+        "The schema is the same as in a real run (df.spatial_flow_opts,",
+        "df.conditional_velocity_flow_opts, flow_sampling, Phi), so this test fails when the",
+        "schema changes. The values are chosen for speed and should not be copied into an analysis.",
         "training_method is FlowMatching rather than OTFlowMatching because OT needs a",
-        "precomputed pairing cache, which would dominate the runtime of a smoke test."
+        "precomputed pairing cache, which would dominate the runtime."
     ],
     "df": {
         "training_method": "FlowMatching",

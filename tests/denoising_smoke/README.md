@@ -1,16 +1,19 @@
-# Denoising smoke run
+# Denoising smoke test
 
-`./run.sh [output-dir]` — about 10 minutes on a GPU.
+```bash
+./run.sh [output-dir]     # about 10 minutes on a GPU
+```
 
-Takes 4,096 stars of a 6D mock (`tests/data/denoising_smoke/`), shrinks the flow to a 32-wide MLP, and runs three
-EM iterations across all three chains, then selects an iteration and draws the figures. The
-numbers it prints are meaningless; the point is that the E-step, the M-step, the
-checkpointing, the resume path, the metrics, the selection and the plots all run and agree
-on shapes.
+The script takes 4,096 stars of a 6D mock (`tests/data/denoising_smoke/`), reduces the flow to
+an MLP of width 32, runs three EM iterations, selects an iteration and
+draws the figures. The resulting numbers have no scientific meaning. The test checks that the
+E-step, the M-step, checkpointing, resuming, the metrics, the selection and the figures run
+together.
 
-It writes only into its output directory (default `_scratch/`), never into a real run.
+The script writes only into its output directory (`_scratch/` by default).
 
-To check the resume path, kill it partway and rerun the same command: it should continue at
-the first missing E-step chunk or M-step, and reuse everything already on disk.
+To test resuming, interrupt the script and run the same command again. It continues at the first
+missing E-step chunk or M-step and reuses the existing files.
 
-Unit tests for the arithmetic underneath are in `tests/test_denoising.py` and need no GPU.
+Unit tests of the individual components are in `tests/test_denoising.py` and do not require a
+GPU.
