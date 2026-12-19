@@ -1,9 +1,8 @@
-"""Packaging and import hygiene -- the guardrail on this repo's oldest failure mode.
+"""Packaging and import hygiene.
 
-Before `deeppot` was a package, every consumer reached the library through
-`sys.path.append(".../scripts")`. That made code impossible to version,
-so it got copied instead: seven near-duplicate `scripts*` trees and ten forks of
-`plot_utils.py`. These tests fail if that starts happening again.
+The library must import from any directory as an installed package, without `sys.path`
+manipulation or absolute paths, so that there is one versioned copy of the code. The method must
+not import an application, and tracked files must not name a machine.
 
 Fast: no GPU, no training.
 """
@@ -57,9 +56,6 @@ MODULES = [
     "milkyway.tracer_density_exploration",
 ]
 
-# The modules that moved into deeppot.milkyway; each old name forwards to the new one.
-MOVED = [m.split(".")[1] for m in MODULES if m.startswith("milkyway.")]
-
 # The method must not depend on an application. These are the imports of deeppot.milkyway from
 # outside it that exist today, module -> what it may import; the test fails on any other, and on
 # an entry here that is no longer needed, so the list can only shrink.
@@ -75,7 +71,7 @@ KNOWN_COUPLINGS = {
 # public and must read the same wherever it is cloned. Spelled in pieces so that this file
 # passes its own test.
 SITE_WORDS = ["west" + "lake", "mp" + "cdf", "vi" + "per", "ra" + "ven", r"\bve" + r"ra\b", "ne" + "xus",
-              r"\bgpu" + r"[12]\b", "gregory" + "Lab", "tka" + "lda", "activate" + "_jax"]
+              r"\bgpu" + r"[12]\b", "shared-" + "gpu", "gregory" + "Lab", "tka" + "lda", "activate" + "_jax"]
 
 
 def test_imports_from_an_unrelated_directory():
@@ -180,26 +176,17 @@ def test_gpu_memory_is_claimed_on_demand(tmp_path):
     assert out == "true"
 
 
-def test_moved_modules_forward_to_the_application_package():
-    """An old import path gives the very module object of the new one, and still runs with -m."""
-    probe = (
-        "import importlib\n"
-        f"for m in {MOVED!r}:\n"
-        "    old = importlib.import_module('deeppot.' + m)\n"
-        "    new = importlib.import_module('deeppot.milkyway.' + m)\n"
-        "    assert old is new, m\n"
-        "import deeppot\n"
-        "from deeppot import literature\n"
-        "assert literature is deeppot.milkyway.literature\n"
-    )
-    env = {"JAX_PLATFORMS": "cpu", "PATH": "/usr/bin:/bin", "HOME": str(Path.home())}
-    proc = subprocess.run([sys.executable, "-c", probe], cwd="/tmp", capture_output=True, text=True, env=env)
-    assert proc.returncode == 0, proc.stderr[-2000:]
-    old = subprocess.run([sys.executable, "-m", "deeppot.literature", "BAR"], cwd="/tmp", capture_output=True,
-                         text=True, env=env)
-    new = subprocess.run([sys.executable, "-m", "deeppot.milkyway.literature", "BAR"], cwd="/tmp",
-                         capture_output=True, text=True, env=env)
-    assert old.returncode == 0 and old.stdout and old.stdout == new.stdout, old.stderr[-2000:]
+def _library_files(src):
+    """The library's Python files: in a git checkout those git tracks or would track, so that
+    files ignored on one machine are not checked; otherwise every file under `src`."""
+    repo = src.parent.parent
+    if (repo / ".git").exists():
+        listed = subprocess.run(["git", "-C", str(repo), "ls-files", "--cached", "--others", "--exclude-standard",
+                                 "--", "src/deeppot"], capture_output=True, text=True)
+        if listed.returncode == 0:
+            return [repo / name for name in listed.stdout.splitlines()
+                    if name.endswith(".py") and (repo / name).is_file()]
+    return sorted(src.rglob("*.py"))
 
 
 def test_the_method_does_not_import_an_application():
@@ -208,9 +195,9 @@ def test_the_method_does_not_import_an_application():
     src = Path(__file__).resolve().parent.parent / "src" / "deeppot"
     pattern = re.compile(r"^\s*(?:from|import)\s+deeppot\.milkyway(?:\.(\w+))?(?:\s+import\s+(.+))?", re.M)
     found = {}
-    for path in src.rglob("*.py"):
+    for path in _library_files(src):
         rel = path.relative_to(src).as_posix()
-        if rel.startswith(("milkyway/", "local_utilities/")) or path.stem in MOVED or rel == "_moved.py":
+        if rel.startswith("milkyway/"):
             continue
         for module, names in pattern.findall(path.read_text(errors="ignore")):
             used = {module} if module else {n.split(" as ")[0].strip() for n in names.split("#")[0].split(",")}

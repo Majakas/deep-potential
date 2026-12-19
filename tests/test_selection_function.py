@@ -1,4 +1,4 @@
-"""GDR4 reach and masks (deeppot.selection_function), on synthetic inputs at low nside."""
+"""GDR4 reach and masks (deeppot.milkyway.selection_function), on synthetic inputs at low nside."""
 import numpy as np
 import pytest
 

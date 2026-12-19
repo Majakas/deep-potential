@@ -1,4 +1,4 @@
-"""The Gaia dataset builder, deeppot.gaia_dataset: parsing, joining, corrections, flags and the sample files.
+"""The Gaia dataset builder, deeppot.milkyway.gaia_dataset: parsing, joining, corrections, flags and the sample files.
 
 Synthetic tables throughout, except test_gdr3_rebuild, which rebuilds GDR3's sph_4000pc.h5 from its catalogue
 (~25 s) and skips when the paper's data tree is absent.

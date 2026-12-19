@@ -3,7 +3,7 @@
 Dust shell lookup follows the authors' example_query.py, using AV_map_diff in
 mag/kpc and AV_map_int in mag, not a numerical derivative of the integrated map.
 https://zenodo.org/records/11394477
-Spirals: the Reid et al. tables of `deeppot.literature` (as every published value this module
+Spirals: the Reid et al. tables of `deeppot.milkyway.literature` (as every published value this module
 draws: the warp of `warp_height` too). Solid lines cover the tabulated maser azimuths;
 dashes are explicit extrapolations. Each retains its published solar radius so
 the Sun-centred positions are compared without silently rescaling an arm model.
@@ -27,7 +27,7 @@ from astropy import units as u
 
 from deeppot import utils
 
-# Published values (the arms, the warp, the bar, pattern speeds, rotation curves, K_z) live in deeppot.literature,
+# Published values (the arms, the warp, the bar, pattern speeds, rotation curves, K_z) live in deeppot.milkyway.literature,
 # their one home; the names are kept here for the code that read them from this module.
 from deeppot.milkyway.literature import ARMS, WARPS, BAR, PATTERN_SPEEDS, WARP_PRECESSION, ROTATION_CURVES, KZ_LOCAL  # noqa: F401
 
