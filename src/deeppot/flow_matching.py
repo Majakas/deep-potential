@@ -7,8 +7,8 @@ import optax
 import numpy as np
 from tqdm import trange
 
-from flow_ot_flow_matching import NormalizingFlow, val_loss_fn, train_step
-from flow_ot_flow_matching_conditional import get_time_scheduler, custom_filter_spec
+from deeppot.flow_ot_flow_matching import NormalizingFlow, val_loss_fn, train_step
+from deeppot.flow_ot_flow_matching_conditional import get_time_scheduler, custom_filter_spec
 
 
 # ----------------- Main Training Function -----------------

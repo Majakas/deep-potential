@@ -1,0 +1,22 @@
+# JAX for AMD GPUs (ROCm 7).
+#
+#   pip install -r env/jax-rocm.txt
+#
+# The "rocm7-local" extra installs jaxlib and the jax-rocm7-plugin / jax-rocm7-pjrt wheels
+# from PyPI and uses the machine's ROCm libraries, so ROCm must be loaded at run time (in
+# the profile's site.sh). Pinned to the same JAX release as env/jax-cuda.txt, so both kinds
+# of GPU run the same JAX. The plugin's post-releases (0.10.0.post1) are ROCm-side rebuilds;
+# pip takes the newest that matches.
+#
+# Two settings matter under ROCm, both in XLA_FLAGS:
+#   --xla_gpu_autotune_level=0          without it the first jit can take over ten minutes
+#   --xla_gpu_enable_command_buffer=    command buffers leak a memory map per graph update,
+#                                       until a long training segfaults
+#
+# If `jax.devices()` prints only CpuDevice, the plugin did not load against the machine's
+# ROCm: set JAX_PLATFORMS=rocm to get the loader's error message, and try the next plugin
+# release before anything else. Validate numerics once with
+# `pytest tests/test_smoke_4d.py -m slow -s`: the run-to-run spread recorded there was
+# measured on CUDA.
+
+jax[rocm7-local]==0.10.0

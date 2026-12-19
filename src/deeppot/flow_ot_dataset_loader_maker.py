@@ -8,7 +8,7 @@ from pathlib import Path
 # Standard library and third-party libraries (JAX-free section)
 import numpy as np
 from tqdm import tqdm
-import utils
+from deeppot import utils
 
 
 # Suppress warnings from the POT library
@@ -257,7 +257,7 @@ def make_ot_dataloader(data_fname: str, epochs: int, batch_size: int, batch_size
     This function is designed to accelerate the training of Normalizing Flows via Flow
     Matching with minibatch optimal transport by pre-calculating the computationally
     expensive optimal transport plans between a simple noise distribution (x0,
-    standard Gaussian) and a target data distribution (x1, the user's dataset).
+    standard Gaussian) and a target data distribution (x1, the dataset).
 
     The function generates a large, static dataset of paired indices between x0 and x1
     that can later be read in using a training script. Since only the indices of x0
@@ -338,15 +338,8 @@ def make_ot_dataloader(data_fname: str, epochs: int, batch_size: int, batch_size
 if __name__ == "__main__":
     """
     Example usage:
-        python flow_ot_dataset_loader_maker.py --data-fname ../data/simple_datasets/data_400pc_corner.npz --epochs 10 --batch-size-storing-epochs 10 --seed 0
-        python flow_ot_dataset_loader_maker.py --data-fname ../data/simple_datasets/data_400pc_corner.npz --epochs 2000 --batch-size-storing-epochs 2000 --num-workers 40 --seed 0
-        python flow_ot_dataset_loader_maker.py --data-fname ../data/simple_datasets/data_400pc_lite.npz --epochs 2000 --batch-size-storing-epochs 2000 --num-workers 40 --seed 0
-        python flow_ot_dataset_loader_maker.py --data-fname ../runs/plummer_no_selfn/data/plummer_sphere.h5 --epochs 1500 --batch-size-storing-epochs 1500 --num-workers 30 --seed 0
-        python flow_ot_dataset_loader_maker.py --data-fname ../data/simple_datasets/data_1000pc_corner.npz --epochs 10 --batch-size-storing-epochs 10 --num-workers 1 --seed 0
-        python flow_ot_dataset_loader_maker.py --data-fname ../data/gdr3_pad_sph_v3/sph_1000pc.h5 --epochs 500 --batch-size-storing-epochs 50 --num-workers 25 --seed 0 --spatial-only
-        python flow_ot_dataset_loader_maker.py --data-fname data/plummer_sphere_allstars.h5 --epochs 2048 --batch-size-storing-epochs 256 --num-workers 20 --seed 0
-        python flow_ot_dataset_loader_maker.py --data-fname ../data/plummer_1m/plummer_sphere_obsstars_v2.h5 --epochs 2048 --batch-size-storing-epochs 256 --num-workers 40 --seed 0
-        python flow_ot_dataset_loader_maker.py --data-fname ../data/gdr3_pad_sph_v4/sph_1000pc.h5 --epochs 500 --batch-size-storing-epochs 50 --num-workers 25 --seed 0 --spatial-only
+        python -m deeppot.flow_ot_dataset_loader_maker --data-fname data.h5 --epochs 10 --batch-size-storing-epochs 10 --seed 0
+        python -m deeppot.flow_ot_dataset_loader_maker --data-fname data.h5 --epochs 500 --batch-size-storing-epochs 50 --num-workers 25 --seed 0 --spatial-only
     """
     parser = argparse.ArgumentParser(description="Precompute OT pairings between a noise distribution (x0) and a dataset (x1).")
     parser.add_argument("--data-fname", type=str, default="", help="Dataset file name.")

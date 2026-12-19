@@ -1,0 +1,63 @@
+# Accelerator-independent environment for deep-potential.
+#
+# JAX is deliberately absent: its wheel differs per cluster (NVIDIA vs AMD). After
+# creating this env, install one of env/jax-cuda.txt or env/jax-rocm.txt, then
+# `pip install -e '.[workflow,optuna,dev]'` from the repo root. See env/README.md.
+#
+#   mamba env create -f env/environment.yml -n py312jax
+#
+# Versions are floors, matching what the py312jax env currently resolves to. A
+# published result is reproduced from the lockfile in its paper archive, not from here.
+
+name: py312jax
+
+channels:
+  - conda-forge
+
+dependencies:
+  - python=3.12
+
+  # Numerics
+  - numpy>=2.4
+  - scipy>=1.17
+  - pandas>=2.3
+  - h5py>=3.16
+
+  # Astronomy
+  - astropy>=7.2
+  - astropy-healpix>=1.1
+  - reproject>=0.19
+
+  # Plotting
+  - matplotlib>=3.10
+  - cmasher>=1.9
+
+  # Progress / logging
+  - tqdm>=4.67
+
+  # Workflow orchestration
+  - snakemake>=9.19
+  - snakemake-executor-plugin-slurm>=2.6
+
+  # Hyperparameter search
+  - optuna>=4.8
+
+  # Dev
+  - pytest>=8.0
+
+  - pip
+  - pip:
+      # JAX-ecosystem libraries that are accelerator-agnostic. The JAX core itself
+      # comes from env/jax-{cuda,rocm}.txt.
+      - equinox>=0.13
+      - optax>=0.2
+      - diffrax>=0.7
+      - flowjax>=19.0
+      - e3nn-jax>=0.21
+      - jaxtyping>=0.3
+
+      # Optimal transport pairings for spatial flow training
+      - POT>=0.9
+
+      # Legacy progress bar used by the older training loops
+      - progressbar>=2.5

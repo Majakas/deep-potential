@@ -249,6 +249,24 @@ class FilmFourierResMLP(eqx.Module):
     The position is encoded and passed through a conditioning network that
     produces scale (gamma) and shift (beta) parameters for each residual block.
     This allows the network to modulate its features based on spatial location.
+
+    Where the position comes from depends on `film_on_condition`:
+      False: the first half of the state z. Right for a 6D flow over z = (x, v).
+      True: the condition. Right for a flow over v conditioned on x (or on x and θ),
+        whose state holds no position at all. The condition still also enters the main MLP.
+
+    Restricting the FiLM path. The FiLM net maps the position to depth * width_size * 2
+    numbers, so its last layer alone is film_width * depth * width_size * 2 weights (millions
+    for a production velocity flow). A flow over v conditioned on x sees each training x
+    once. With film_on_condition, such a FiLM path learns a lookup from a star's x to its v.
+    On a 4 kpc Gaia sample it did so at < 20 pc after ~200 epochs, and all of the
+    overfitting was in that path. Two
+    options restrict it, and both default to the unrestricted layout:
+      film_bottleneck = k: the FiLM net ends in k numbers e(x), and one linear map takes
+        them to every block's (gamma, beta). Every modulation is then a combination of the
+        same k functions of position.
+      film_zero_init: the last FiLM layer starts at zero, so gamma = 1 and beta = 0 for
+        every position, and the network starts as the unmodulated ResMLP.
     """
     time_encoder: FourierFeatures
     pos_encoder: FourierFeatures
@@ -258,6 +276,10 @@ class FilmFourierResMLP(eqx.Module):
     pos_dim: int = eqx.field(static=True)
     depth: int = eqx.field(static=True)
     width_size: int = eqx.field(static=True)
+    film_on_condition: bool = eqx.field(static=True, default=False)
+    # With film_bottleneck: the linear map from e(x) to the FiLM parameters. None holds no
+    # arrays, so a flow saved before the option existed loads unchanged.
+    film_head: Optional[eqx.nn.Linear] = None
 
     def __init__(
         self,
@@ -271,10 +293,16 @@ class FilmFourierResMLP(eqx.Module):
         film_width: int = 128,
         film_depth: int = 2,
         cond_dim: int = 0,
+        film_on_condition: bool = False,
+        film_bottleneck: Optional[int] = None,
+        film_zero_init: bool = False,
     ):
         film_key, mlp_key = jax.random.split(key)
 
-        self.pos_dim = input_dim // 2
+        if film_on_condition and cond_dim == 0:
+            raise ValueError("film_on_condition needs a condition (cond_dim > 0).")
+        self.film_on_condition = film_on_condition
+        self.pos_dim = cond_dim if film_on_condition else input_dim // 2
         self.depth = depth
         self.width_size = width_size
 
@@ -293,16 +321,30 @@ class FilmFourierResMLP(eqx.Module):
         )
 
         # FiLM conditioning network: maps position embedding to (gamma, beta) for each layer
-        # Output: depth * width_size * 2 (gamma and beta for each block)
+        # Output: depth * width_size * 2 (gamma and beta for each block), or the
+        # film_bottleneck numbers that film_head maps to them.
         film_out_size = depth * width_size * 2
-        self.film_net = eqx.nn.MLP(
+        film_net = eqx.nn.MLP(
             in_size=self.pos_encoder.out_dim,
-            out_size=film_out_size,
+            out_size=film_out_size if film_bottleneck is None else int(film_bottleneck),
             width_size=film_width,
             depth=film_depth,
             activation=jax.nn.silu,
             key=film_key,
         )
+        # fold_in, not a split of film_key: the default layout keeps the draws it always had.
+        film_head = None if film_bottleneck is None else eqx.nn.Linear(
+            int(film_bottleneck), film_out_size, key=jax.random.fold_in(film_key, 1))
+        if film_zero_init:
+            def zeroed(lin):
+                return eqx.tree_at(lambda l: (l.weight, l.bias), lin,
+                                   (jnp.zeros_like(lin.weight), jnp.zeros_like(lin.bias)))
+            if film_head is None:
+                film_net = eqx.tree_at(lambda m: m.layers[-1], film_net, zeroed(film_net.layers[-1]))
+            else:
+                film_head = zeroed(film_head)
+        self.film_net = film_net
+        self.film_head = film_head
 
         self.mlp = FilmResMLP(
             in_size=input_dim + time_embedding_dim + cond_dim,
@@ -312,18 +354,20 @@ class FilmFourierResMLP(eqx.Module):
             key=mlp_key,
         )
 
-    def __call__(self, t: Float, z: Array, condition: Optional[Array] = None) -> Array:
-        # Extract position and encode it
-        pos = z[:self.pos_dim]
-        pos_emb = self.pos_encoder(pos)
-
-        # Generate FiLM parameters from position
-        film_params = self.film_net(pos_emb)
+    def film_parameters(self, z: Array, condition: Optional[Array] = None) -> tuple[Array, Array]:
+        """The FiLM scales and shifts, each (depth, width_size), from the encoded position."""
+        pos = condition if self.film_on_condition else z[:self.pos_dim]
+        film_params = self.film_net(self.pos_encoder(pos))
+        if self.film_head is not None:
+            film_params = self.film_head(film_params)
         # Reshape to (depth, width_size, 2) then split into gamma and beta
         film_params = film_params.reshape(self.depth, self.width_size, 2)
-        # Initialize gamma around 1 and beta around 0 for stable training
-        gammas = 1.0 + film_params[..., 0]  # (depth, width_size)
-        betas = film_params[..., 1]  # (depth, width_size)
+        # gamma = 1 + output, beta = output: exactly the identity at the start only with
+        # film_zero_init; the default init gives outputs of order 0.1-1.
+        return 1.0 + film_params[..., 0], film_params[..., 1]
+
+    def __call__(self, t: Float, z: Array, condition: Optional[Array] = None) -> Array:
+        gammas, betas = self.film_parameters(z, condition)
 
         # Prepare main network input
         t_emb = self.time_encoder(t)
@@ -569,7 +613,13 @@ class FactorizedResMLP(eqx.Module):
 
 
 class SHPosTimeResMLP(eqx.Module):
-    """Architecture 2: ResMLP with e3nn-jax Spherical Harmonic embedding."""
+    """Architecture 2: ResMLP with e3nn-jax Spherical Harmonic embedding.
+
+    The state z splits into a position z[:pos_dim] and a velocity z[pos_dim:]. The
+    default `pos_dim=None` is `input_dim // 2`, right for a 6D state. A spatial flow
+    over x alone needs `pos_dim=3`: with the default its harmonics would see the
+    point z[0] * pos_std + pos_mean, a function of x[0] alone.
+    """
     time_encoder: FourierFeatures
     mlp: ResMLP
     sh_irreps: e3nn.Irreps
@@ -586,10 +636,13 @@ class SHPosTimeResMLP(eqx.Module):
             self, key, input_dim, width_size, depth, sh_max_l=3, time_embedding_dim=32,
             pos_mean=jnp.zeros(3), pos_std=jnp.ones(3),
             normalize_SH=False, include_SH=True, include_r2=False,
-            cond_dim: int = 0
+            cond_dim: int = 0, pos_dim=None
     ):
-        self.pos_dim = input_dim // 2
-        self.vel_dim = input_dim // 2
+        if pos_dim is None:
+            # vel_dim is never read: this keeps the field as it always was.
+            self.pos_dim, self.vel_dim = input_dim // 2, input_dim // 2
+        else:
+            self.pos_dim, self.vel_dim = pos_dim, input_dim - pos_dim
 
         self.sh_max_l = sh_max_l
         self.sh_irreps = e3nn.Irreps.spherical_harmonics(lmax=sh_max_l) # This describes the shape of the sph features
@@ -618,10 +671,17 @@ class SHPosTimeResMLP(eqx.Module):
         )
         # self.mlp = reinit_final_layer_small(self.mlp, time_key)
 
+    def sh_input(self, z: Array) -> Array:
+        """The lab-frame point whose spherical harmonics (and r^2) the network sees."""
+        return z[:self.pos_dim] * self.pos_std + self.pos_mean
+
     def __call__(self, t: Float, z: Array, condition: Optional[Array] = None) -> Array:
         pos, vel = z[:self.pos_dim], z[self.pos_dim:]
         # e3nn.spherical_harmonics is robust and works directly on the position vector
         pos_emb = [pos]
+        # `pos * pos_std + pos_mean` is `sh_input(z)`, written out on the one slice of z: two
+        # slices give the same values but sum the gradient in another order, which moves
+        # the gradients of saved flows by up to ~1e-3 through the adaptive ODE solve.
         if self.include_SH:
             pos_lab_frame = pos * self.pos_std + self.pos_mean
             sh_features = e3nn.spherical_harmonics(
@@ -890,12 +950,70 @@ def _augmented_dynamics_fn(t: Float, y: Array, args: PyTree) -> Array:
     return (dz_dt, d_log_det_dt)
 
 
+def with_solver_limits(tree: PyTree, max_steps: int, throw: bool = False,
+                       rtol: Optional[float] = None, atol: Optional[float] = None) -> PyTree:
+    """Copy of `tree` in which every `VectorField` ODE solve stops after `max_steps`.
+
+    With `throw=False` a solve that reaches the cap returns NaN instead of raising. Use it
+    where one bad point must not stop the rest. Under `vmap` a batch runs until its slowest
+    point finishes, so one stiff point holds the whole batch until the cap, and the default
+    cap of 100000 steps takes tens of minutes. The parameters are shared with `tree`, not
+    copied.
+
+    `rtol` and `atol`, when given, replace the adaptive step-size tolerances (default 1e-4
+    and 1e-5). Loosen them only where the answer is needed to ~1e-2, such as importance
+    weights; see `deeppot.denoising.estep`.
+    """
+    def swap(node):
+        if not isinstance(node, VectorField):
+            return node
+        leaves, treedef = jax.tree_util.tree_flatten(node)
+        new = jax.tree_util.tree_unflatten(treedef, leaves)
+        object.__setattr__(new, "max_steps", int(max_steps))
+        object.__setattr__(new, "throw", bool(throw))
+        old = node.stepsize_controller
+        if (rtol is not None or atol is not None) and isinstance(old, diffrax.PIDController):
+            object.__setattr__(new, "stepsize_controller", diffrax.PIDController(
+                rtol=old.rtol if rtol is None else rtol,
+                atol=old.atol if atol is None else atol))
+        return new
+    return jax.tree_util.tree_map(swap, tree, is_leaf=lambda node: isinstance(node, VectorField))
+
+
+def with_adjoint(tree: PyTree, adjoint: diffrax.AbstractAdjoint) -> PyTree:
+    """Copy of `tree` in which every `VectorField` ODE solve is differentiated by `adjoint`.
+
+    The default, diffrax's RecursiveCheckpointAdjoint, supports one reverse pass and no
+    forward mode: `jax.jvp` of the gradient fails ("can't apply forward-mode autodiff to a
+    custom_vjp function") and `jax.jacrev` of it fails on the checkpointed while loop. For
+    second derivatives of ln p use `diffrax.ForwardMode()` and forward mode throughout
+    (`jax.jvp`, `jax.jacfwd`): on the 400 pc smoke flow a full 6x6 Hessian then costs 1.1x
+    one reverse-mode gradient pass (`deeppot.score_quality`). `diffrax.DirectAdjoint()`
+    also allows forward-over-reverse, at 30x. The parameters are shared with `tree`.
+    """
+    def swap(node):
+        if not isinstance(node, VectorField):
+            return node
+        leaves, treedef = jax.tree_util.tree_flatten(node)
+        new = jax.tree_util.tree_unflatten(treedef, leaves)
+        object.__setattr__(new, "adjoint", adjoint)
+        return new
+    return jax.tree_util.tree_map(swap, tree, is_leaf=lambda node: isinstance(node, VectorField))
+
+
 class VectorField(eqx.Module):
     shape: tuple[int, ...] = eqx.field(static=True)
     cond_shape: Optional[tuple[int, ...]] = eqx.field(static=True)
     dynamics_net: MLP
     solver: diffrax.AbstractSolver = eqx.field(static=True)
     stepsize_controller: diffrax.AbstractStepSizeController = eqx.field(static=True)
+    # Solver limits. The defaults raise on a stalled solve, which is right for training and
+    # for gradients. `with_solver_limits` makes a copy that returns NaN instead.
+    max_steps: int = eqx.field(static=True, default=100000)
+    throw: bool = eqx.field(static=True, default=True)
+    # How the solve is differentiated. None is diffrax's RecursiveCheckpointAdjoint: one
+    # reverse pass (training, d ln p / d eta). `with_adjoint` swaps it on a copy.
+    adjoint: Optional[diffrax.AbstractAdjoint] = eqx.field(static=True, default=None)
 
     def __init__(
         self, key, params,
@@ -946,7 +1064,10 @@ class VectorField(eqx.Module):
                 pos_max_freq=params.get("pos_max_freq", 1024.0),
                 film_width=params.get("film_width", 128),
                 film_depth=params.get("film_depth", 2),
-                cond_dim=cond_dim
+                cond_dim=cond_dim,
+                film_on_condition=params.get("film_on_condition", False),
+                film_bottleneck=params.get("film_bottleneck"),
+                film_zero_init=params.get("film_zero_init", False),
             )
         elif model_type == "PosResMLP":
             pos_width = params["nn_pos_width"]
@@ -976,7 +1097,8 @@ class VectorField(eqx.Module):
                 normalize_SH=params.get("normalize_SH", False),
                 include_SH=params.get("include_SH", True),
                 include_r2=params.get("include_r2", False),
-                cond_dim=cond_dim
+                cond_dim=cond_dim,
+                pos_dim=params.get("pos_dim"),
             )
         elif model_type == "SHRadialEmbeddingResMLP":
             self.dynamics_net = SHRadialEmbeddingResMLP(
@@ -1011,27 +1133,29 @@ class VectorField(eqx.Module):
             else diffrax.PIDController(rtol=1e-4, atol=1e-5)
         )
 
-    def transform_and_log_det(self, x: Array, condition: Optional[Array] = None) -> tuple[Array, Array]:
-        y0 = (x, jnp.zeros(()))
+    def _solve(self, y0: Array, condition: Optional[Array], t0: float, t1: float) -> tuple[Array, Array]:
         solution = diffrax.diffeqsolve(
             terms=diffrax.ODETerm(_augmented_dynamics_fn),
-            solver=self.solver, t0=0.0, t1=1.0, dt0=None, y0=y0,
+            solver=self.solver, t0=t0, t1=t1, dt0=None, y0=(y0, jnp.zeros(())),
             args=(self.dynamics_net, condition), saveat=diffrax.SaveAt(t1=True),
-            stepsize_controller=self.stepsize_controller, max_steps=100000
+            stepsize_controller=self.stepsize_controller, max_steps=self.max_steps,
+            throw=self.throw,
+            adjoint=diffrax.RecursiveCheckpointAdjoint() if self.adjoint is None else self.adjoint,
         )
-        y, log_det = jax.tree_util.tree_map(lambda leaf: leaf[0], solution.ys)
-        return y, log_det
+        out, log_det = jax.tree_util.tree_map(lambda leaf: leaf[0], solution.ys)
+        if not self.throw:
+            # A solve that hit max_steps stopped short of t1. Its state is not the answer,
+            # so return NaN: a caller cannot mistake NaN for a result.
+            failed = jnp.logical_not(solution.result == diffrax.RESULTS.successful)
+            out = jnp.where(failed, jnp.nan, out)
+            log_det = jnp.where(failed, jnp.nan, log_det)
+        return out, log_det
+
+    def transform_and_log_det(self, x: Array, condition: Optional[Array] = None) -> tuple[Array, Array]:
+        return self._solve(x, condition, 0.0, 1.0)
 
     def inverse_and_log_det(self, y: Array, condition: Optional[Array] = None) -> tuple[Array, Array]:
-        y0 = (y, jnp.zeros(()))
-        solution = diffrax.diffeqsolve(
-            terms=diffrax.ODETerm(_augmented_dynamics_fn),
-            solver=self.solver, t0=1.0, t1=0.0, dt0=None, y0=y0,
-            args=(self.dynamics_net, condition), saveat=diffrax.SaveAt(t1=True),
-            stepsize_controller=self.stepsize_controller, max_steps=100000
-        )
-        x, log_det_inv = jax.tree_util.tree_map(lambda leaf: leaf[0], solution.ys)
-        return x, log_det_inv
+        return self._solve(y, condition, 1.0, 0.0)
 
     def transform(self, x: Array, condition: Optional[Array] = None) -> Array:
         """Computes the forward transformation from x to y."""

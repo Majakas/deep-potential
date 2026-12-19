@@ -12,14 +12,15 @@ import optax
 from pathlib import Path
 from datetime import datetime
 import json
+import time
 import numpy as np
 from tqdm import trange
 import re
 import bisect
 
-import flow_vector_fields as fvf
-import utils
-from flow_ot_flow_matching_conditional import uniform_scheduler, power_law_scheduler, logit_normal_scheduler, get_time_scheduler, custom_filter_spec
+from deeppot import flow_vector_fields as fvf
+from deeppot import utils
+from deeppot.flow_ot_flow_matching_conditional import uniform_scheduler, power_law_scheduler, logit_normal_scheduler, get_time_scheduler, custom_filter_spec
 
 
 class NormalizingFlow(eqx.Module):
@@ -468,7 +469,9 @@ def train_ot_flow_matching_model(
     step = start_epoch * steps_per_epoch  # Continue from previous step if resuming
 
     avg_val_loss, avg_train_loss = 1000000, 1000000
+    epoch_seconds = []  # this process's, for the timeout: the first holds the JIT compile
     for epoch in (pbar := trange(start_epoch, epochs)):
+        t_epoch = time.perf_counter()
         if time_logger is not None:
             time_logger.start("Training | setup")
         # Derive keys for x0 generation and permutation exactly as in the pre-computation script
@@ -569,15 +572,15 @@ def train_ot_flow_matching_model(
             print("Early stopping triggered.")
             break
 
-        # If ETA is too long, break
+        # Stop if the projected training time of this process is too long.
+        epoch_seconds.append(time.perf_counter() - t_epoch)
         if timeout_hours is not None:
-            elapsed_time = pbar.format_dict["elapsed"]
-            # Only do this after a minute
-            if elapsed_time > 60:
-                estimated_total_time = (elapsed_time / (epoch - start_epoch + 1)) * (epochs - start_epoch)
-                if estimated_total_time > timeout_hours * 3600:
-                    print("Timeout limit reached, stopping training.")
-                    return model, loss_history
+            projected = utils.projected_training_seconds(epoch_seconds, 0.0, epoch + 1 - start_epoch,
+                                                         epochs - start_epoch)
+            if projected is not None and projected > timeout_hours * 3600:
+                print(f"Timeout limit reached: projected {projected / 3600:.2f} h of training "
+                      f"exceeds {timeout_hours:.2f} h. Stopping training.")
+                return model, loss_history
 
     dynamics_net = eqx.combine(params, static)
     model = eqx.tree_at(lambda m: m.flow.bijection[0].dynamics_net, model, dynamics_net)

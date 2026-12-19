@@ -1,24 +1,76 @@
-# Byte-compiled / optimized / DLL files
+# ============================================================================
+# Allowlist: git tracks the library and its scaffolding, nothing else.
+#
+# Runs, experiments, notebooks, data and paper material are DELIBERATELY
+# untracked -- they ship per-paper via the Zenodo archive (bin/make-archive),
+# and each run records what produced it in its own outputs/provenance/.
+#
+# `/*` matches only top-level entries, so git never descends into data/ (662G)
+# or _archive/ at all. A new top-level directory is ignored by default rather
+# than accidentally committed.
+# ============================================================================
+
+/*
+
+!/.gitignore
+!/LICENSE
+!/README.md
+!/pyproject.toml
+!/src
+!/workflow
+!/env
+!/tests
+!/bin
+!/docs
+!/examples
+
+# ---------------------------------------------------------------------------
+# Exclusions that still apply *inside* the allowlisted directories
+# ---------------------------------------------------------------------------
 __pycache__/
 *.py[cod]
 *$py.class
 
-data/           _archive*/     .snakemake/
-studies/*/outputs/             papers/*/archive/
-*.h5  *.npz  *.eqx  *.fits  *.db
+# Machine-local helpers, not part of the library
+src/deeppot/local_utilities/
+src/*.egg-info/
 
-# Checkpoints
-checkpoints/
+# Site files. What belongs to one machine or one institute stays out of the shared history:
+# only the generic profiles are tracked, a profile's site.sh (environment activation) is not,
+# and neither are the scripts that copy the repository between particular machines.
+workflow/profiles/*
+!workflow/profiles/README.md
+!workflow/profiles/local/
+!workflow/profiles/node/
+!workflow/profiles/slurm/
+workflow/profiles/*/site.sh
+bin/sync-*
 
-# Custom dirs
-data/
-paper_barmodel_202306/
-runs/
-notebooks/
-scripts/local_utilities/
-TO_DELETE/
+# The pipeline run.sh scripts write fit_all's default output layout into their own
+# directory, which sits inside the allowlisted tests/ tree. Keep run.sh + options.json,
+# drop everything they produce.
+tests/pipeline_*/models/
+tests/pipeline_*/data/
+tests/pipeline_*/plots/
+tests/pipeline_*/*.log
+tests/denoising_smoke/_scratch/
 
-_archive*/
-_old*/
-_deprecated*/
-__*/
+# An example run keeps its inputs and drops what it produces.
+examples/*/outputs/
+examples/*/data/
+examples/*/logs/
+examples/*/.snakemake/
+
+# Snakemake state
+.snakemake/
+
+# Bulk artefacts, in case one ever lands inside a tracked directory
+*.h5
+*.npz
+*.eqx
+*.fits
+*.db
+
+# ...except the small inputs of the test suite.
+!tests/data/*.h5
+!tests/data/*/*.h5

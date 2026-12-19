@@ -1,0 +1,74 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deeppot"
+version = "0.5.0.dev0"
+description = "Inferring a gravitational potential from the kinematics of its tracers, with normalizing flows"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+authors = [
+    { name = "Taavet Kalda", email = "taavet.kalda@gmail.com" },
+    { name = "Gregory Green" },
+]
+
+# NOTE: jax/jaxlib are deliberately NOT pinned here. The accelerator-specific
+# wheel differs per machine (NVIDIA/CUDA or AMD/ROCm), so it
+# is installed separately from env/jax-cuda.txt or env/jax-rocm.txt.
+dependencies = [
+    "numpy>=2.0",
+    "scipy>=1.14",
+    "matplotlib>=3.9",
+    "h5py>=3.11",
+    "astropy>=7.0",
+    "astropy-healpix>=1.0",
+    "reproject>=0.14",
+    "equinox>=0.13",
+    "optax>=0.2",
+    "diffrax>=0.7",
+    "flowjax>=19.0",
+    "e3nn-jax>=0.21",
+    "POT>=0.9",
+    "jaxtyping>=0.3",
+    "progressbar>=2.5",
+    "tqdm>=4.66",
+    "cmasher>=1.9",
+    "pandas>=2.2",
+    "pyarrow>=15",      # gaia_dataset: the parquet parts
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+# Workflow orchestration -- needed to drive runs, not to import the library.
+workflow = [
+    "snakemake>=9.0",
+    "snakemake-executor-plugin-slurm>=2.0",
+]
+# Hyperparameter search.
+optuna = ["optuna>=4.0", "scikit-learn"]   # sklearn: optuna's parameter importances (fANOVA)
+# The denoising CLI reads its run config from YAML.
+denoising = ["pyyaml>=6.0"]
+dev = ["pytest>=8.0"]
+
+[project.urls]
+Repository = "https://github.com/Majakas/deep-potential"
+
+[project.scripts]
+# Only fit_all exposes a main(); the other CLIs keep their argparse in an
+# `if __name__ == "__main__"` block and are invoked as `python -m deeppot.<module>`.
+dpot-fit = "deeppot.fit_all:main"
+dpot-denoise = "deeppot.denoising.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["deeppot*"]
+# Machine-local helpers are gitignored and not part of the distribution.
+exclude = ["deeppot.local_utilities*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "slow: end-to-end runs that need a GPU and take minutes (deselect with '-m \"not slow\"')",
+]

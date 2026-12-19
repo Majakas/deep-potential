@@ -1,0 +1,14 @@
+# JAX for NVIDIA GPUs.
+#
+#   pip install -r env/jax-cuda.txt
+#
+# jax with the jax-cuda12-plugin / jax-cuda12-pjrt wheels. The CUDA runtime ships inside the
+# wheels, so no cuda module is needed for the Python side, but the machine's driver must be
+# new enough. Check with:
+#
+#   python -c "import jax; print(jax.devices())"
+#
+# If that prints only CpuDevice, the plugin did not load; check the driver version rather
+# than reinstalling.
+
+jax[cuda12]>=0.10.0
